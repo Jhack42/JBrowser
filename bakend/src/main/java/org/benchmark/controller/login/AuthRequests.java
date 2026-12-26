@@ -13,6 +13,9 @@ public final class AuthRequests {
     public record RegisterRequest(String username, String email, String password, Boolean terms) {
     }
 
+    public record VerifyEmailCodeRequest(String email, String code) {
+    }
+
     public record PasswordResetRequest(String token, String password, String confirmPassword) {
     }
 

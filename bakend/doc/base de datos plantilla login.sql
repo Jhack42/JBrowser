@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS "user" (
     fecha_bloqueo TIMESTAMP,
     token_verificacion VARCHAR(255),
     token_verificacion_expira TIMESTAMP,
+    intentos_verificacion INTEGER NOT NULL DEFAULT 0,
     fecha_creacion TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     fecha_actualizacion TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     ultimo_acceso TIMESTAMP,

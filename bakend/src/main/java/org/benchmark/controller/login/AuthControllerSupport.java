@@ -74,6 +74,16 @@ public class AuthControllerSupport {
         }
     }
 
+    public boolean sendVerificationCode(String email, String username, String code) {
+        try {
+            emailService.sendVerificationCode(email, username, code);
+            return true;
+        } catch (Exception e) {
+            LOG.error("Unable to send email verification code", e);
+            return false;
+        }
+    }
+
     public Response error(int status, String message) {
         return Response.status(status).entity(Map.of("success", false, "message", message)).build();
     }

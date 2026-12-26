@@ -13,6 +13,7 @@ import org.benchmark.auth.UserAccount;
 import org.benchmark.controller.login.AuthControllerSupport;
 import org.benchmark.controller.login.AuthRequests.LoginRequest;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -66,6 +67,20 @@ public class AuthController {
     @Path("/resend-verification")
     @Blocking
     public Response resendVerification(Map<String, String> request) {
-        return support.resendVerification(request);
+        String email = request == null ? null : request.get("email");
+        try {
+            String code = auth.createEmailVerificationCode(email);
+            UserAccount user = auth.userByEmail(email);
+            boolean sent = support.sendVerificationCode(user.email, user.username, code);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("success", true);
+            body.put("emailSent", sent);
+            body.put("message", sent
+                    ? "Código de verificación enviado"
+                    : "No se pudo enviar el código de verificación");
+            return Response.ok(body).build();
+        } catch (AuthService.AuthException e) {
+            return support.error(e.status(), e.getMessage());
+        }
     }
 }

@@ -191,7 +191,8 @@ export interface BrowserHomeAPI {
     password: string,
     terms: boolean
   ) => Promise<ElectronRegistrationResult>
-  resendVerification: (email: string) => Promise<string>
+  verifyEmailCode: (email: string, code: string) => Promise<string>
+  resendVerification: (email: string) => Promise<ElectronRegistrationResult>
   beginGoogleSignIn: () => Promise<void>
   signOut: () => Promise<void>
   onAuthChanged: (callback: (update: ElectronAuthUpdate) => void) => () => void

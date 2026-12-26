@@ -123,7 +123,7 @@ export class ElectronAuthService {
     }
   }
 
-  async resendVerification(email: string): Promise<string> {
+  async resendVerification(email: string): Promise<ElectronRegistrationResult> {
     if (typeof email !== 'string' || !email.trim() || email.length > 320) {
       throw new Error('Escribe el correo con el que creaste tu cuenta.')
     }
@@ -132,7 +132,28 @@ export class ElectronAuthService {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: email.trim() })
     })
-    return requiredString(response.message, 'la confirmación del reenvío')
+    if (typeof response.emailSent !== 'boolean') {
+      throw new Error('El servidor no confirmó el estado del correo de verificación.')
+    }
+    return {
+      message: requiredString(response.message, 'la confirmación del reenvío'),
+      emailSent: response.emailSent
+    }
+  }
+
+  async verifyEmailCode(email: string, code: string): Promise<string> {
+    if (typeof email !== 'string' || !email.trim() || email.length > 320) {
+      throw new Error('Escribe el correo con el que creaste tu cuenta.')
+    }
+    if (typeof code !== 'string' || !/^\d{6}$/.test(code)) {
+      throw new Error('Escribe el código de verificación de seis dígitos.')
+    }
+    const response = await this.requestJson('/api/electron/auth/verify-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim(), code })
+    })
+    return requiredString(response.message, 'la confirmación del correo')
   }
 
   async beginGoogleSignIn(): Promise<void> {
@@ -263,11 +284,10 @@ export class ElectronAuthService {
       )
     }
     if (!response.ok || body.success === false) {
-      throw new Error(
-        typeof body.message === 'string'
-          ? body.message
-          : `No se pudo completar la solicitud (HTTP ${response.status}).`
-      )
+      const message =
+        typeof body.message === 'string' ? body.message : 'No se pudo completar la solicitud.'
+      const errors = isRecord(body.errors) ? JSON.stringify(body.errors) : undefined
+      throw new Error(`${message} (HTTP ${response.status})${errors ? ` Detalles: ${errors}` : ''}`)
     }
     return body
   }

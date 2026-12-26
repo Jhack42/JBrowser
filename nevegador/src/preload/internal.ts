@@ -34,6 +34,7 @@ const browserHome: BrowserHomeAPI = {
   signIn: (email, password) => ipcRenderer.invoke('home:auth:sign-in', email, password),
   register: (username, email, password, terms) =>
     ipcRenderer.invoke('home:auth:register', username, email, password, terms),
+  verifyEmailCode: (email, code) => ipcRenderer.invoke('home:auth:verify-email-code', email, code),
   resendVerification: (email) => ipcRenderer.invoke('home:auth:resend-verification', email),
   beginGoogleSignIn: () => ipcRenderer.invoke('home:auth:google'),
   signOut: () => ipcRenderer.invoke('home:auth:sign-out'),

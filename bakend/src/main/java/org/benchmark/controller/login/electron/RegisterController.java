@@ -11,6 +11,7 @@ import org.benchmark.auth.AuthService;
 import org.benchmark.auth.UserAccount;
 import org.benchmark.controller.login.AuthControllerSupport;
 import org.benchmark.controller.login.AuthRequests.RegisterRequest;
+import org.benchmark.controller.login.AuthRequests.VerifyEmailCodeRequest;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -41,14 +42,12 @@ public class RegisterController {
         }
         if (result.created() || result.verificationToken() != null) {
             UserAccount user = auth.userByEmail(request.email());
-            boolean emailSent = support.sendVerification(user.email, user.username, result.verificationToken());
+            String code = auth.createEmailVerificationCode(user.email);
+            boolean emailSent = support.sendVerificationCode(user.email, user.username, code);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("success", true);
             body.put("message", result.message());
             body.put("emailSent", emailSent);
-            if (support.exposeDevelopmentTokens() && !emailSent) {
-                body.put("devToken", result.verificationToken());
-            }
             return Response.status(result.created() ? 201 : 200).entity(body).build();
         }
         return Response.status(400).entity(Map.of(
@@ -66,5 +65,16 @@ public class RegisterController {
         }
         return Response.ok(Map.of("success", true,
                 "message", "Email verificado exitosamente. Ya puedes iniciar sesión.")).build();
+    }
+
+    @POST
+    @Path("/verify-email")
+    @Blocking
+    public Response verifyEmailCode(VerifyEmailCodeRequest request) {
+        if (request == null || !auth.verifyEmailCode(request.email(), request.code())) {
+            return support.error(400, "Código inválido, expirado o con demasiados intentos");
+        }
+        return Response.ok(Map.of("success", true,
+                "message", "Correo verificado exitosamente. Ya puedes iniciar sesión.")).build();
     }
 }

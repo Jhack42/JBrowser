@@ -34,6 +34,17 @@ class EmailServiceTest {
     }
 
     @Test
+    void sendsElectronVerificationCodeWithoutLink() {
+        emailService.sendVerificationCode("user@example.com", "User", "004271");
+
+        Mail mail = mailbox.getMailsSentTo("user@example.com").getFirst();
+        assertEquals("Tu código de verificación - JBrowser", mail.getSubject());
+        assertTrue(mail.getHtml().contains(">004271</p>"));
+        assertTrue(mail.getHtml().contains("vence en 10 minutos"));
+        assertTrue(!mail.getHtml().contains("email-redirect"));
+    }
+
+    @Test
     void sendsPasswordResetEmailToExistingFrontendRoute() {
         emailService.sendPasswordReset("user@example.com", "User", "reset-token", "https://youtube.jakdev.com");
 

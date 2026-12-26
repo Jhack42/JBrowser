@@ -3294,13 +3294,33 @@ ipcMain.handle(
   }
 )
 
-ipcMain.handle('home:auth:resend-verification', async (event, email: unknown): Promise<string> => {
-  getHomeOwner(event.sender)
-  if (!electronAuthService || typeof email !== 'string' || email.length > 320) {
-    throw new Error('El correo electrónico no es válido.')
+ipcMain.handle(
+  'home:auth:resend-verification',
+  async (event, email: unknown): Promise<ElectronRegistrationResult> => {
+    getHomeOwner(event.sender)
+    if (!electronAuthService || typeof email !== 'string' || email.length > 320) {
+      throw new Error('El correo electrónico no es válido.')
+    }
+    return electronAuthService.resendVerification(email)
   }
-  return electronAuthService.resendVerification(email)
-})
+)
+
+ipcMain.handle(
+  'home:auth:verify-email-code',
+  async (event, email: unknown, code: unknown): Promise<string> => {
+    getHomeOwner(event.sender)
+    if (
+      !electronAuthService ||
+      typeof email !== 'string' ||
+      email.length > 320 ||
+      typeof code !== 'string' ||
+      !/^\d{6}$/.test(code)
+    ) {
+      throw new Error('El correo o el código de verificación no son válidos.')
+    }
+    return electronAuthService.verifyEmailCode(email, code)
+  }
+)
 
 ipcMain.handle('home:auth:google', async (event): Promise<void> => {
   getHomeOwner(event.sender)

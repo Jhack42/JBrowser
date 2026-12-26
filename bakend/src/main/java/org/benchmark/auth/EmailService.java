@@ -68,6 +68,19 @@ public class EmailService {
                 htmlEmail("Verifica tu correo electrónico", body)).setFrom(from));
     }
 
+    public void sendVerificationCode(String email, String username, String code) {
+        String name = escapeHtml(username);
+        String safeCode = escapeHtml(code);
+        String body = "<h2>¡Hola " + name + "!</h2>"
+                + "<p>Usa este código para verificar tu correo electrónico en JBrowser:</p>"
+                + "<p style=\"text-align:center;font-size:32px;font-weight:bold;letter-spacing:8px\">"
+                + safeCode + "</p>"
+                + "<p><strong>El código vence en 10 minutos.</strong> Si no creaste esta cuenta, "
+                + "puedes ignorar este correo.</p>";
+        send("verification-code", Mail.withHtml(email, "Tu código de verificación - JBrowser",
+                htmlEmail("Verifica tu correo electrónico", body)).setFrom(from));
+    }
+
     public void sendPasswordReset(String email, String username, String token, String requestFrontendOrigin) {
         String link = normalizeFrontendOrigin(requestFrontendOrigin) + "/email-redirect?type=reset-password&token="
                 + URLEncoder.encode(token, StandardCharsets.UTF_8);

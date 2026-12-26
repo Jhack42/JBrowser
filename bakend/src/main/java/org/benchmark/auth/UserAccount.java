@@ -58,6 +58,9 @@ public class UserAccount extends PanacheEntityBase {
     @Column(name = "token_verificacion_expira")
     public LocalDateTime verificationExpiresAt;
 
+    @Column(name = "intentos_verificacion", nullable = false)
+    public int verificationAttempts;
+
     @Column(name = "fecha_creacion", nullable = false, updatable = false)
     public LocalDateTime createdAt;
 

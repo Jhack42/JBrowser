@@ -9,6 +9,7 @@ import org.mindrot.jbcrypt.BCrypt;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -26,6 +27,9 @@ public class AuthService {
     private static final Duration MOBILE_TOKEN_TTL = Duration.ofDays(7);
     private static final Duration MOBILE_GOOGLE_TOKEN_TTL = Duration.ofDays(30);
     private static final Duration ELECTRON_OAUTH_CODE_TTL = Duration.ofMinutes(2);
+    private static final Duration EMAIL_VERIFICATION_CODE_TTL = Duration.ofMinutes(10);
+    private static final int MAX_EMAIL_VERIFICATION_ATTEMPTS = 5;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     @Inject
     EntityManager entityManager;
@@ -159,8 +163,72 @@ public class AuthService {
         user.emailVerified = true;
         user.verificationToken = null;
         user.verificationExpiresAt = null;
+        user.verificationAttempts = 0;
         entityManager.merge(user);
         return true;
+    }
+
+    @Transactional
+    public String createEmailVerificationCode(String email) {
+        if (email == null || email.isBlank()) {
+            throw new AuthException(400, "Email requerido");
+        }
+        UserAccount user = findByEmail(email.trim().toLowerCase());
+        if (user == null) {
+            throw new AuthException(404, "Usuario no encontrado");
+        }
+        if (user.emailVerified) {
+            throw new AuthException(400, "El correo ya está verificado");
+        }
+        String code = String.format(java.util.Locale.ROOT, "%06d", SECURE_RANDOM.nextInt(1_000_000));
+        user.verificationToken = hashVerificationCode(code);
+        user.verificationExpiresAt = LocalDateTime.now().plus(EMAIL_VERIFICATION_CODE_TTL);
+        user.verificationAttempts = 0;
+        entityManager.merge(user);
+        return code;
+    }
+
+    @Transactional
+    public boolean verifyEmailCode(String email, String code) {
+        if (email == null || email.isBlank() || code == null || !code.matches("\\d{6}")) {
+            return false;
+        }
+        UserAccount user = findByEmail(email.trim().toLowerCase());
+        if (user == null || user.emailVerified || user.verificationToken == null
+                || user.verificationExpiresAt == null
+                || user.verificationExpiresAt.isBefore(LocalDateTime.now())
+                || user.verificationAttempts >= MAX_EMAIL_VERIFICATION_ATTEMPTS) {
+            return false;
+        }
+
+        if (!MessageDigest.isEqual(
+                hashVerificationCode(code).getBytes(StandardCharsets.US_ASCII),
+                user.verificationToken.getBytes(StandardCharsets.US_ASCII))) {
+            user.verificationAttempts++;
+            if (user.verificationAttempts >= MAX_EMAIL_VERIFICATION_ATTEMPTS) {
+                user.verificationToken = null;
+                user.verificationExpiresAt = null;
+            }
+            entityManager.merge(user);
+            return false;
+        }
+
+        user.emailVerified = true;
+        user.verificationToken = null;
+        user.verificationExpiresAt = null;
+        user.verificationAttempts = 0;
+        entityManager.merge(user);
+        return true;
+    }
+
+    private String hashVerificationCode(String code) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(code.getBytes(StandardCharsets.US_ASCII));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is not available", e);
+        }
     }
 
     @Transactional
@@ -177,6 +245,7 @@ public class AuthService {
         }
         user.verificationToken = UUID.randomUUID().toString();
         user.verificationExpiresAt = LocalDateTime.now().plusHours(24);
+        user.verificationAttempts = 0;
         entityManager.merge(user);
         return user.verificationToken;
     }

@@ -14,13 +14,17 @@ function HomeLoginDialog({ onClose, onSignedIn }: HomeLoginDialogProps): React.J
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [verificationCode, setVerificationCode] = useState('')
   const [termsAccepted, setTermsAccepted] = useState(false)
   const [passwordVisible, setPasswordVisible] = useState(false)
-  const [pending, setPending] = useState<'email' | 'google' | 'register' | 'resend' | null>(null)
+  const [pending, setPending] = useState<
+    'email' | 'google' | 'register' | 'resend' | 'verify' | null
+  >(null)
   const [error, setError] = useState('')
   const [googleMessage, setGoogleMessage] = useState('')
   const [verificationMessage, setVerificationMessage] = useState('')
   const [verificationSent, setVerificationSent] = useState(false)
+  const [verificationComplete, setVerificationComplete] = useState(false)
   const [canResendVerification, setCanResendVerification] = useState(false)
 
   useEffect(
@@ -43,6 +47,25 @@ function HomeLoginDialog({ onClose, onSignedIn }: HomeLoginDialogProps): React.J
     setError('')
     setGoogleMessage('')
     setCanResendVerification(false)
+    if (mode === 'verification') {
+      setPending('verify')
+      try {
+        const message = await window.browserHome.verifyEmailCode(email, verificationCode)
+        setVerificationComplete(true)
+        setVerificationMessage(message)
+      } catch (cause) {
+        console.error('[JBrowser] Falló la verificación del correo', {
+          endpoint: 'POST /api/electron/auth/verify-email',
+          error: cause,
+          message: cause instanceof Error ? cause.message : String(cause),
+          stack: cause instanceof Error ? cause.stack : undefined
+        })
+        setError(cause instanceof Error ? cause.message : 'No se pudo verificar el correo.')
+      } finally {
+        setPending(null)
+      }
+      return
+    }
     if (mode === 'register') {
       if (password !== confirmPassword) {
         setError('Las contraseñas no coinciden.')
@@ -51,14 +74,29 @@ function HomeLoginDialog({ onClose, onSignedIn }: HomeLoginDialogProps): React.J
       setPending('register')
       try {
         const result = await window.browserHome.register(username, email, password, termsAccepted)
+        if (!result.emailSent) {
+          console.error('[JBrowser] Cuenta creada, pero falló el envío de verificación', {
+            endpoint: 'POST /api/electron/auth/register',
+            emailSent: result.emailSent,
+            serverMessage: result.message
+          })
+        }
         setVerificationMessage(
           result.emailSent
-            ? `${result.message} Enviamos un enlace a ${email.trim()}. Revisa también la carpeta de correo no deseado.`
+            ? `${result.message} Enviamos un código de seis dígitos a ${email.trim()}. Revisa también la carpeta de correo no deseado.`
             : `${result.message} No pudimos enviar el correo a ${email.trim()}. Puedes intentar reenviarlo.`
         )
         setVerificationSent(result.emailSent)
+        setVerificationComplete(false)
+        setVerificationCode('')
         setMode('verification')
       } catch (cause) {
+        console.error('[JBrowser] Falló el registro de cuenta', {
+          endpoint: 'POST /api/electron/auth/register',
+          error: cause,
+          message: cause instanceof Error ? cause.message : String(cause),
+          stack: cause instanceof Error ? cause.stack : undefined
+        })
         setError(cause instanceof Error ? cause.message : 'No se pudo crear la cuenta.')
       } finally {
         setPending(null)
@@ -84,10 +122,16 @@ function HomeLoginDialog({ onClose, onSignedIn }: HomeLoginDialogProps): React.J
     setError('')
     setPending('resend')
     try {
-      const message = await window.browserHome.resendVerification(email)
-      setVerificationMessage(`${message}. Revisa también la carpeta de correo no deseado.`)
-      setVerificationSent(true)
+      const result = await window.browserHome.resendVerification(email)
+      setVerificationMessage(
+        result.emailSent
+          ? `${result.message}. Revisa también la carpeta de correo no deseado.`
+          : `${result.message}. Inténtalo de nuevo más tarde.`
+      )
+      setVerificationSent(result.emailSent)
       setCanResendVerification(false)
+      setVerificationComplete(false)
+      setVerificationCode('')
       setMode('verification')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No se pudo reenviar el correo.')
@@ -164,16 +208,18 @@ function HomeLoginDialog({ onClose, onSignedIn }: HomeLoginDialogProps): React.J
               ? 'Accede a tu cuenta para continuar.'
               : mode === 'register'
                 ? 'Regístrate gratis para empezar a usar JBrowser.'
-                : 'Te enviamos un enlace para activar tu cuenta.'}
+                : `Escribe el código de seis dígitos enviado a ${email.trim()}.`}
           </p>
 
           {mode === 'verification' ? (
             <div className="mt-7 grid gap-4">
               <div
                 className={`rounded-xl border px-3.5 py-3 text-xs leading-5 ${
-                  verificationSent
+                  verificationComplete
                     ? 'border-emerald-300/20 bg-emerald-400/[0.08] text-emerald-100'
-                    : 'border-amber-300/20 bg-amber-400/[0.08] text-amber-100'
+                    : verificationSent
+                      ? 'border-violet-300/20 bg-violet-400/[0.08] text-violet-100'
+                      : 'border-amber-300/20 bg-amber-400/[0.08] text-amber-100'
                 }`}
                 role="status"
               >
@@ -187,16 +233,62 @@ function HomeLoginDialog({ onClose, onSignedIn }: HomeLoginDialogProps): React.J
                   {error}
                 </p>
               )}
-              <button
-                className="inline-flex h-12 items-center justify-center rounded-xl bg-gradient-to-r from-[#557dff] to-[#9b52ed] px-4 text-sm font-semibold text-white transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
-                disabled={pending !== null}
-                onClick={() => void resendVerification()}
-                type="button"
-              >
-                {pending === 'resend' ? 'Enviando…' : 'Reenviar correo de verificación'}
-              </button>
+              {verificationComplete ? (
+                <button
+                  className="inline-flex h-12 items-center justify-center rounded-xl bg-gradient-to-r from-[#557dff] to-[#9b52ed] px-4 text-sm font-semibold text-white transition hover:brightness-110"
+                  onClick={() => switchMode('login')}
+                  type="button"
+                >
+                  Ir a iniciar sesión
+                </button>
+              ) : (
+                <>
+                  {verificationSent && (
+                    <form className="grid gap-4" onSubmit={(event) => void submit(event)}>
+                      <label
+                        className="grid gap-2 text-xs font-medium text-white/75"
+                        htmlFor="verification-code"
+                      >
+                        Código de verificación
+                        <input
+                          autoComplete="one-time-code"
+                          autoFocus
+                          className="h-14 rounded-xl border border-white/10 bg-black/20 px-4 text-center font-mono text-2xl tracking-[0.45em] text-white outline-none transition placeholder:text-white/25 focus:border-[#a78bfa]/70 focus:ring-2 focus:ring-[#a78bfa]/15"
+                          id="verification-code"
+                          inputMode="numeric"
+                          maxLength={6}
+                          onChange={(event) =>
+                            setVerificationCode(event.target.value.replace(/\D/g, '').slice(0, 6))
+                          }
+                          pattern="[0-9]{6}"
+                          placeholder="000000"
+                          required
+                          title="Escribe los seis dígitos del correo."
+                          value={verificationCode}
+                        />
+                      </label>
+                      <button
+                        className="inline-flex h-12 items-center justify-center rounded-xl bg-gradient-to-r from-[#557dff] to-[#9b52ed] px-4 text-sm font-semibold text-white transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
+                        disabled={pending !== null || verificationCode.length !== 6}
+                        type="submit"
+                      >
+                        {pending === 'verify' ? 'Verificando…' : 'Verificar correo'}
+                      </button>
+                    </form>
+                  )}
+                  <button
+                    className="h-10 text-sm text-[#c7b6ff] transition hover:text-white disabled:opacity-60"
+                    disabled={pending !== null}
+                    onClick={() => void resendVerification()}
+                    type="button"
+                  >
+                    {pending === 'resend' ? 'Enviando…' : 'Reenviar código'}
+                  </button>
+                </>
+              )}
               <button
                 className="h-10 text-sm text-white/65 transition hover:text-white"
+                disabled={pending !== null}
                 onClick={() => switchMode('login')}
                 type="button"
               >

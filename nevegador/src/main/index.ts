@@ -95,6 +95,7 @@ interface TabRecord {
   historyVisitUrl?: string
   lastTimelineNavigationUrl?: string
   restoringTimelineNavigation?: boolean
+  automaticTimelineNavigation?: boolean
   restoringTimelineUrl?: string
 }
 
@@ -1128,8 +1129,12 @@ function broadcastHomeBackground(background: BrowserHomeBackground): void {
   }
 }
 
-function recordHistoryVisit(tab: TabRecord, url: string): void {
-  if (tab.restoringTimelineNavigation) return
+function recordHistoryVisit(
+  tab: TabRecord,
+  url: string,
+  navigationSource: 'manual' | 'automatic' = 'manual'
+): void {
+  if (tab.restoringTimelineNavigation || browserHistoryQuitting) return
   const contents = tab.view?.webContents
   if (!contents || !isHttpUrl(url)) {
     tab.historyVisitId = undefined
@@ -1160,7 +1165,11 @@ function recordHistoryVisit(tab: TabRecord, url: string): void {
   tab.historyVisitUrl = id ? normalizedUrl : undefined
   if (id) {
     if (owner)
-      recordHistoryActivity(owner, 'navigation', tab, { url, title: contents.getTitle() || url })
+      recordHistoryActivity(owner, 'navigation', tab, {
+        url,
+        title: contents.getTitle() || url,
+        navigationSource
+      })
     broadcastHistoryUpdated()
   }
 }
@@ -1214,6 +1223,7 @@ function synchronizeHistoryEvent(event: BrowserActivityEvent): Promise<void> {
         pageUrl: event.url,
         pageTitle: event.title,
         destinationUrl: event.destinationUrl,
+        navigationSource: event.navigationSource,
         occurredAt: new Date(event.occurredAt).toISOString(),
         utcOffsetMinutes: -new Date(event.occurredAt).getTimezoneOffset()
       }
@@ -1343,9 +1353,11 @@ function recordHistoryActivity(
     url?: string
     title?: string
     destinationUrl?: string
-  } = {}
+    navigationSource?: 'manual' | 'automatic'
+  } = {},
+  allowDuringQuitting = false
 ): void {
-  if (!browserHistoryStore || browserHistoryQuitting) return
+  if (!browserHistoryStore || (browserHistoryQuitting && !allowDuringQuitting)) return
   try {
     if (type === 'navigation' && tab) {
       const normalizedUrl = normalizeNavigationUrl(details.url ?? '')
@@ -1362,6 +1374,7 @@ function recordHistoryActivity(
       ...(details.destinationUrl && isHttpUrl(details.destinationUrl)
         ? { destinationUrl: details.destinationUrl }
         : {}),
+      navigationSource: details.navigationSource ?? null,
       ...(details.interactionType ? { interactionType: details.interactionType } : {}),
       ...(details.targetType ? { targetType: details.targetType } : {}),
       ...(type === 'page_interaction' ? {} : { interactionType: null, targetType: null })
@@ -2059,6 +2072,9 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
   viewOwners.set(contents.id, session)
   const getOwner = (): WindowSession => viewOwners.get(contents.id) ?? session
   attachPlayerFullscreen(contents, getOwner, tab.state.id)
+  contents.on('did-redirect-navigation', () => {
+    if (!tab.restoringTimelineNavigation) tab.automaticTimelineNavigation = true
+  })
   contents.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
     const owner = getOwner()
     if (isMainFrame && !isInPlace) {
@@ -2193,7 +2209,9 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
         canGoBack: contents.navigationHistory.canGoBack(),
         canGoForward: contents.navigationHistory.canGoForward()
       })
-      recordHistoryVisit(tab, url)
+      const navigationSource = tab.automaticTimelineNavigation ? 'automatic' : 'manual'
+      tab.automaticTimelineNavigation = false
+      recordHistoryVisit(tab, url, navigationSource)
       if (owner.activeTabId === tab.state.id) broadcastHomeTabPlaybackActivity(owner, url)
     }
   })
@@ -2208,8 +2226,6 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
           contents.getTitle() || tab.state.title
         )
         broadcastHistoryUpdated()
-      } else {
-        recordHistoryVisit(tab, url)
       }
       tab.historyEntryIndex = entryIndex
       updateTab(getOwner(), tab, {
@@ -2688,9 +2704,18 @@ function createWindow(
     persistentYoutubePlayer: new PersistentYoutubePlaybackManager()
   }
   activeBrowserHistorySession = session
+  const hadRestoredTabs = session.tabs.size > 0
   sessions.set(windowId, session)
   if (startsBrowserHistorySession) recordHistoryActivity(session, 'session_started')
   if (!session.tabs.size && createInitialTab) addTab(session)
+  else if (hadRestoredTabs) {
+    for (const tab of session.tabs.values()) {
+      recordHistoryActivity(session, 'tab_opened', tab, {
+        url: tab.state.url,
+        title: tab.state.title
+      })
+    }
+  }
   const activeTab = session.tabs.get(session.activeTabId) ?? [...session.tabs.values()][0]
   if (activeTab) {
     if (!session.activeTabId) session.activeTabId = activeTab.state.id
@@ -2701,6 +2726,8 @@ function createWindow(
     const activeView = createView(session, activeTab)
     activeView.setVisible(true)
     const activeUrl = isHomeUrl(activeTab.state.url) ? HOME_URL : activeTab.state.url
+    activeTab.restoringTimelineNavigation = true
+    activeTab.automaticTimelineNavigation = false
     void activeView.webContents.loadURL(activeUrl).catch((error: unknown) => {
       console.error('No se pudo restaurar la pestaña activa:', error)
       updateTab(session, activeTab, { loading: false })
@@ -4203,13 +4230,13 @@ app.on('before-quit', (event) => {
     sessionCookieQuitFlushStarted = true
     event.preventDefault()
     if (!browserHistoryQuitting) {
+      browserHistoryQuitting = true
       if (
         activeBrowserHistorySession &&
         activeBrowserHistorySessionId === activeBrowserHistorySession.historySessionId
       ) {
-        recordHistoryActivity(activeBrowserHistorySession, 'session_ended')
+        recordHistoryActivity(activeBrowserHistorySession, 'session_ended', undefined, {}, true)
       }
-      browserHistoryQuitting = true
       activeBrowserHistorySessionId = undefined
     }
     if (sessionCookieSaveTimer) {

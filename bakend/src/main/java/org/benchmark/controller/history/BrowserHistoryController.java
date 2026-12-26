@@ -69,6 +69,7 @@ public class BrowserHistoryController {
             String pageUrl,
             String pageTitle,
             String destinationUrl,
+            String navigationSource,
             String occurredAt,
             Integer utcOffsetMinutes) {
     }
@@ -152,7 +153,8 @@ public class BrowserHistoryController {
                 SELECT e.client_event_id, s.id, bt.client_tab_id, e.event_type, e.interaction_type, e.target_type,
                        e.page_url, e.page_title, e.destination_url, e.occurred_at,
                        COALESCE(e.tab_sort_order, bt.sort_order),
-                       COALESCE(e.tab_title, bt.current_title)
+                       COALESCE(e.tab_title, bt.current_title),
+                       e.navigation_source
                 FROM browser_activity_events e
                 JOIN browser_sessions s ON s.id = e.browser_session_id
                 JOIN user_devices d ON d.id = s.device_id
@@ -179,6 +181,7 @@ public class BrowserHistoryController {
             event.put("occurredAt", row[9].toString());
             event.put("tabSortOrder", row[10] == null ? null : ((Number) row[10]).intValue());
             event.put("tabTitle", row[11]);
+            event.put("navigationSource", row[12]);
             return event;
         }).toList();
         return Response.ok(Map.of("events", events)).build();
@@ -295,6 +298,21 @@ public class BrowserHistoryController {
 
         UUID windowId = ensureWindow(sessionId, clientWindowId);
         UUID tabId = clientTabId == null ? null : ensureTab(sessionId, windowId, clientTabId, request);
+        if (tabId != null && Set.of("tab_opened", "tab_closed").contains(request.eventType())) {
+            Number lifecycleCount = (Number) entityManager.createNativeQuery("""
+                    SELECT COUNT(*) FROM browser_activity_events
+                    WHERE browser_session_id = :sessionId
+                      AND tab_id = :tabId
+                      AND event_type = :eventType
+                    """)
+                    .setParameter("sessionId", sessionId)
+                    .setParameter("tabId", tabId)
+                    .setParameter("eventType", request.eventType())
+                    .getSingleResult();
+            if (lifecycleCount.longValue() > 0) {
+                return Response.ok(Map.of("success", true)).build();
+            }
+        }
         if (tabId != null && "tab_activated".equals(request.eventType())) {
             entityManager.createNativeQuery("""
                     UPDATE browser_tabs SET last_activated_at = :occurredAt, closed_at = NULL
@@ -373,10 +391,10 @@ public class BrowserHistoryController {
                 INSERT INTO browser_activity_events
                     (browser_session_id, sequence_number, client_event_id, window_id, tab_id,
                      tab_sort_order, tab_title, navigation_entry_id, event_type, interaction_type, target_type, page_url,
-                     page_title, destination_url, occurred_at, timezone_id, utc_offset_minutes)
+                     page_title, destination_url, navigation_source, occurred_at, timezone_id, utc_offset_minutes)
                 VALUES (:sessionId, :sequence, :eventId, :windowId, :tabId, :tabSortOrder, :tabTitle,
                         :navigationEntryId, :eventType, :interactionType, :targetType, :pageUrl, :pageTitle,
-                        :destinationUrl, :occurredAt, :timezone, :offset)
+                        :destinationUrl, :navigationSource, :occurredAt, :timezone, :offset)
                 ON CONFLICT (browser_session_id, client_event_id) DO NOTHING
                 """)
                 .setParameter("sessionId", sessionId)
@@ -395,6 +413,10 @@ public class BrowserHistoryController {
                 .setParameter("pageUrl", bounded(request.pageUrl(), 4096))
                 .setParameter("pageTitle", bounded(request.pageTitle(), 1000))
                 .setParameter("destinationUrl", bounded(request.destinationUrl(), 4096))
+                .setParameter("navigationSource", "navigation".equals(request.eventType())
+                        && Set.of("manual", "automatic").contains(request.navigationSource())
+                        ? request.navigationSource()
+                        : null)
                 .setParameter("occurredAt", occurredAt)
                 .setParameter("timezone", request.device().timezoneId())
                 .setParameter("offset", offsetMinutes)
@@ -530,6 +552,13 @@ public class BrowserHistoryController {
         if (request.pageUrl() != null && !isWebUrl(request.pageUrl())) return "La URL del evento no es válida";
         if (request.destinationUrl() != null && !isWebUrl(request.destinationUrl())) {
             return "El destino del evento no es válido";
+        }
+        if (request.navigationSource() != null
+                && !Set.of("manual", "automatic").contains(request.navigationSource())) {
+            return "El origen de navegación no es válido";
+        }
+        if ("navigation".equals(request.eventType()) && request.navigationSource() == null) {
+            return "El origen de navegación no es válido";
         }
         if ("page_interaction".equals(request.eventType())) {
             if (request.interactionType() == null || request.targetType() == null

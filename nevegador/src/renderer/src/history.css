@@ -120,30 +120,20 @@
   max-width: 140px;
 }
 
-.history-tab-rail {
+.history-column-divider {
   position: relative;
   width: 100%;
   height: 100%;
   pointer-events: none;
-  opacity: 0.82;
+  opacity: 1;
 }
 
-.history-tab-rail--vertical {
-  border-left: 2px solid #69758a;
+.history-column-divider--vertical {
+  border-left: 2px solid #72d8ff;
 }
 
-.history-tab-rail--vertical.history-tab-rail--closed {
-  border-left-style: dashed;
-  border-left-color: #ff7b7b;
-}
-
-.history-tab-rail--horizontal {
-  border-top: 2px solid #69758a;
-}
-
-.history-tab-rail--horizontal.history-tab-rail--closed {
-  border-top-style: dashed;
-  border-top-color: #ff7b7b;
+.history-column-divider--horizontal {
+  border-top: 2px solid #72d8ff;
 }
 
 .history-flow .react-flow__controls {

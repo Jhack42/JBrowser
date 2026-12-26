@@ -1,6 +1,8 @@
 package com.example.myapplication.browser.tabs
 
 import android.app.Application
+import android.os.Bundle
+import android.webkit.WebView
 import androidx.lifecycle.AndroidViewModel
 import com.example.myapplication.browser.data.BrowserRepository
 import com.example.myapplication.browser.model.BrowserBookmark
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.update
 
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = BrowserRepository(application)
+    private val webViewStates = mutableMapOf<Long, Bundle>()
     private val _uiState = MutableStateFlow(BrowserUiState(themeMode = repository.themeMode(), dynamicColor = repository.dynamicColor(), javaScriptEnabled = repository.javaScriptEnabled()))
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
     private val _history = MutableStateFlow(repository.history())
@@ -41,7 +44,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 state.copy(tabs = listOf(replacement), activeTabId = replacement.id)
             } else state.copy(tabs = remaining, activeTabId = if (state.activeTabId == id) remaining.last().id else state.activeTabId)
         }
+        webViewStates.remove(id)
         refreshBookmarkState()
+    }
+
+    fun restoreWebViewState(id: Long, webView: WebView) {
+        val savedState = webViewStates.remove(id) ?: return
+        runCatching { webView.restoreState(savedState) }
+    }
+
+    fun saveWebViewState(id: Long, savedState: Bundle) {
+        if (_uiState.value.tabs.any { it.id == id }) webViewStates[id] = savedState
     }
 
     fun goHome() {

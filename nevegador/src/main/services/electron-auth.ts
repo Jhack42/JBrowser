@@ -47,6 +47,7 @@ export interface BrowserHistorySyncEvent {
   pageUrl: string | null
   pageTitle: string | null
   destinationUrl: string | null
+  navigationSource: 'manual' | 'automatic' | null
   occurredAt: string
   utcOffsetMinutes: number
 }
@@ -69,6 +70,7 @@ export interface RemoteHistoryEvent {
   url: string | null
   title: string | null
   destinationUrl: string | null
+  navigationSource: 'manual' | 'automatic' | null
   occurredAt: string
 }
 
@@ -364,6 +366,10 @@ export class ElectronAuthService {
               title: typeof event.title === 'string' ? event.title : null,
               destinationUrl:
                 typeof event.destinationUrl === 'string' ? event.destinationUrl : null,
+              navigationSource:
+                event.navigationSource === 'manual' || event.navigationSource === 'automatic'
+                  ? event.navigationSource
+                  : null,
               occurredAt: event.occurredAt
             }
           ]

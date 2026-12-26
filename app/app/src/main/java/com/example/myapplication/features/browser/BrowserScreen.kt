@@ -45,7 +45,8 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Divider
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -87,6 +88,7 @@ import com.example.myapplication.browser.model.BrowserTab
 import com.example.myapplication.browser.tabs.BrowserViewModel
 import com.example.myapplication.features.home.HomeScreen
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit) {
     val state by viewModel.uiState.collectAsState()
@@ -126,7 +128,13 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
                         viewModel.queueDownload(url, userAgent, disposition, mime)
                         scope.launch { snackbars.showSnackbar("La descarga empezó") }
                     },
-                    onWebViewReady = { id, view -> if (view == null) webViews.remove(id) else webViews[id] = view }
+                    onWebViewReady = { id, view ->
+                        if (view == null) webViews.remove(id) else {
+                            webViews[id] = view
+                            viewModel.restoreWebViewState(id, view)
+                        }
+                    },
+                    onStateSaved = viewModel::saveWebViewState
                 )
                 if (active.url.isBlank()) {
                     HomeScreen(
@@ -179,7 +187,7 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
                 Text("Tu web, a tu manera", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(14.dp))
                 SheetAction("Añadir a marcadores", if (isBookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder) { viewModel.toggleBookmark(); showMenu = false }
-                Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = .55f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .55f))
                 SheetAction("Marcadores", Icons.Outlined.BookmarkBorder) { showMenu = false; openDestination("bookmarks") }
                 SheetAction("Historial", Icons.Outlined.Refresh) { showMenu = false; openDestination("history") }
                 SheetAction("Descargas", Icons.Outlined.ArrowForward) { showMenu = false; openDestination("downloads") }
@@ -264,7 +272,7 @@ private fun BrowserControls(tab: BrowserTab, isBookmarked: Boolean, onBack: () -
         Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
             ControlButton(Icons.Outlined.ArrowBack, "Atrás", enabled = tab.canGoBack, onClick = onBack)
             ControlButton(Icons.Outlined.ArrowForward, "Adelante", enabled = tab.canGoForward, onClick = onForward)
-            ControlButton(if (tab.isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh, if (tab.isLoading) "Detener carga" else "Actualizar", onClick = onReload, selected = tab.isLoading)
+            ControlButton(if (tab.isLoading) Icons.Outlined.Close else Icons.Outlined.Refresh, if (tab.isLoading) "Detener carga" else "Actualizar", enabled = tab.url.isNotBlank(), onClick = onReload, selected = tab.isLoading)
             ControlButton(Icons.Outlined.Home, "Inicio", onClick = onHome)
             ControlButton(if (isBookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, "Guardar", onClick = onBookmark, selected = isBookmarked)
             ControlButton(Icons.Outlined.Tab, "Pestañas", onClick = onTabs, badge = true)

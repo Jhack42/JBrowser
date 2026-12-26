@@ -144,9 +144,12 @@ export type BrowserActivityType =
   | 'tab_opened'
   | 'tab_activated'
   | 'tab_closed'
+  | 'tab_reordered'
   | 'navigation'
   | 'page_reloaded'
   | 'page_interaction'
+
+export type BrowserNavigationSource = 'manual' | 'automatic'
 
 export interface BrowserActivityEvent {
   id: string
@@ -155,6 +158,7 @@ export interface BrowserActivityEvent {
   tabId: string | null
   tabSortOrder: number | null
   tabTitle: string | null
+  navigationSource: BrowserNavigationSource | null
   type: BrowserActivityType
   interactionType:
     | 'link_click'

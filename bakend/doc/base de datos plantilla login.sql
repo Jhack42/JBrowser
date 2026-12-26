@@ -454,6 +454,7 @@ CREATE TABLE IF NOT EXISTS browser_activity_events (
     page_url TEXT,
     page_title TEXT,
     destination_url TEXT,
+    navigation_source VARCHAR(12),
     occurred_at TIMESTAMPTZ NOT NULL,
     received_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     timezone_id VARCHAR(64) NOT NULL DEFAULT 'UTC',
@@ -469,6 +470,14 @@ CREATE TABLE IF NOT EXISTS browser_activity_events (
     ),
     CONSTRAINT ck_browser_activity_tab_activation CHECK (
         event_type <> 'tab_activated' OR tab_id IS NOT NULL
+    ),
+    CONSTRAINT ck_browser_activity_navigation_source CHECK (
+        navigation_source IS NULL
+        OR navigation_source IN ('manual', 'automatic')
+    ),
+    CONSTRAINT ck_browser_activity_navigation_source_required CHECK (
+        (event_type = 'navigation' AND navigation_source IS NOT NULL)
+        OR (event_type <> 'navigation')
     )
 );
 
@@ -477,6 +486,8 @@ ALTER TABLE browser_activity_events
     ADD COLUMN IF NOT EXISTS tab_sort_order INTEGER;
 ALTER TABLE browser_activity_events
     ADD COLUMN IF NOT EXISTS tab_title VARCHAR(1000);
+ALTER TABLE browser_activity_events
+    ADD COLUMN IF NOT EXISTS navigation_source VARCHAR(12);
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -488,6 +499,18 @@ BEGIN
         ALTER TABLE browser_activity_events
             ADD CONSTRAINT ck_browser_activity_tab_sort_order
             CHECK (tab_sort_order IS NULL OR tab_sort_order >= 0);
+    END IF;
+END $$;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'ck_browser_activity_navigation_source'
+          AND conrelid = 'browser_activity_events'::regclass
+    ) THEN
+        ALTER TABLE browser_activity_events
+            ADD CONSTRAINT ck_browser_activity_navigation_source
+            CHECK (navigation_source IS NULL OR navigation_source IN ('manual', 'automatic'));
     END IF;
 END $$;
 

@@ -36,6 +36,7 @@ export interface BrowserActivityInput {
   url?: string | null
   title?: string | null
   destinationUrl?: string | null
+  navigationSource?: BrowserActivityEvent['navigationSource']
   occurredAt?: number
 }
 
@@ -220,6 +221,7 @@ export class BrowserHistoryStore {
       tabId: input.tabId ?? null,
       tabSortOrder: null,
       tabTitle: input.title ?? null,
+      navigationSource: input.navigationSource ?? null,
       type: input.type,
       interactionType: input.interactionType ?? null,
       targetType: input.targetType ?? null,

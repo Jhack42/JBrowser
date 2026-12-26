@@ -1,6 +1,7 @@
 package com.example.myapplication.browser.engine
 
 import android.content.Intent
+import android.os.Bundle
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
@@ -8,7 +9,6 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.webkit.WebView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -27,13 +27,13 @@ fun BrowserEngine(
     onPageState: (Long, String?, String?, Int, Boolean, Boolean, Boolean) -> Unit,
     onDownload: (String, String?, String?, String?) -> Unit,
     onWebViewReady: (Long, WebView?) -> Unit,
+    onStateSaved: (Long, Bundle) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: return
     Box(modifier) {
-        tabs.forEach { tab ->
-            key(tab.id) {
-                SystemWebView(tab, tab.id == activeTabId, javaScriptEnabled, onPageState, onDownload, onWebViewReady)
-            }
+        key(activeTab.id) {
+            SystemWebView(activeTab, true, javaScriptEnabled, onPageState, onDownload, onWebViewReady, onStateSaved)
         }
     }
 }
@@ -45,18 +45,19 @@ private fun SystemWebView(
     javaScriptEnabled: Boolean,
     onPageState: (Long, String?, String?, Int, Boolean, Boolean, Boolean) -> Unit,
     onDownload: (String, String?, String?, String?) -> Unit,
-    onWebViewReady: (Long, WebView?) -> Unit
+    onWebViewReady: (Long, WebView?) -> Unit,
+    onStateSaved: (Long, Bundle) -> Unit
 ) {
     val latestPageState = rememberUpdatedState(onPageState)
     val latestDownload = rememberUpdatedState(onDownload)
     val latestWebViewReady = rememberUpdatedState(onWebViewReady)
+    val latestStateSaved = rememberUpdatedState(onStateSaved)
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
             WebView(context).apply {
                 settings.javaScriptEnabled = javaScriptEnabled
                 settings.domStorageEnabled = true
-                settings.databaseEnabled = true
                 settings.loadsImagesAutomatically = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
@@ -102,6 +103,8 @@ private fun SystemWebView(
             if (visible && destination.startsWith("http") && webView.url != destination) webView.loadUrl(destination)
         },
         onRelease = { webView ->
+            val state = Bundle()
+            if (webView.saveState(state) != null) latestStateSaved.value(tab.id, state)
             latestWebViewReady.value(tab.id, null)
             webView.stopLoading()
             webView.webViewClient = WebViewClient()

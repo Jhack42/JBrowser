@@ -18,6 +18,7 @@ import org.benchmark.controller.login.AuthControllerSupport;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -280,6 +281,22 @@ public class BrowserHistoryController {
                     .setParameter("tabId", tabId)
                     .executeUpdate();
         }
+        if ("navigation".equals(request.eventType()) && tabId != null && request.pageUrl() != null) {
+            List<?> previousUrls = entityManager.createNativeQuery("""
+                    SELECT page_url FROM browser_activity_events
+                    WHERE browser_session_id = :sessionId AND tab_id = :tabId
+                      AND event_type = 'navigation' AND page_url IS NOT NULL
+                    ORDER BY sequence_number DESC
+                    LIMIT 1
+                    """)
+                    .setParameter("sessionId", sessionId)
+                    .setParameter("tabId", tabId)
+                    .getResultList();
+            if (!previousUrls.isEmpty() && previousUrls.get(0) instanceof String previousUrl
+                    && normalizeHistoryUrl(previousUrl).equals(normalizeHistoryUrl(request.pageUrl()))) {
+                return Response.ok(Map.of("success", true)).build();
+            }
+        }
         Number eventSequence = (Number) entityManager.createNativeQuery("""
                 UPDATE browser_sessions SET last_event_sequence = last_event_sequence + 1
                 WHERE id = :sessionId RETURNING last_event_sequence
@@ -496,6 +513,27 @@ public class BrowserHistoryController {
             return value == null ? null : OffsetDateTime.parse(value);
         } catch (RuntimeException exception) {
             return null;
+        }
+    }
+
+    private String normalizeHistoryUrl(String value) {
+        try {
+            java.net.URI uri = java.net.URI.create(value).normalize();
+            String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
+            String host = uri.getHost().toLowerCase(Locale.ROOT);
+            int port = uri.getPort();
+            if (("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443)) {
+                port = -1;
+            }
+            String path = uri.getRawPath();
+            StringBuilder normalized = new StringBuilder(scheme).append("://").append(host);
+            if (port >= 0) normalized.append(':').append(port);
+            normalized.append(path == null || path.isEmpty() ? "/" : path);
+            if (uri.getRawQuery() != null) normalized.append('?').append(uri.getRawQuery());
+            if (uri.getRawFragment() != null) normalized.append('#').append(uri.getRawFragment());
+            return normalized.toString();
+        } catch (RuntimeException exception) {
+            return value;
         }
     }
 

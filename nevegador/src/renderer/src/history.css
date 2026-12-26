@@ -1,5 +1,88 @@
 @import 'tailwindcss';
 
+.history-flow .react-flow__handle {
+  width: 6px;
+  height: 6px;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+}
+
+.history-flow .react-flow__handle-top {
+  top: -3px;
+}
+
+.history-flow .react-flow__handle-bottom {
+  bottom: -3px;
+}
+
+.history-flow .react-flow__handle-left {
+  left: -3px;
+}
+
+.history-flow .react-flow__handle-right {
+  right: -3px;
+}
+
+.history-session-boundary {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+.history-session-boundary--started {
+  color: #58d68d;
+}
+
+.history-session-boundary--ended {
+  color: #ff6b6b;
+}
+
+.history-session-boundary__line {
+  position: absolute;
+  border-radius: 9999px;
+  background: currentColor;
+}
+
+.history-session-boundary--vertical-time .history-session-boundary__line {
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 2px;
+  transform: translateY(-50%);
+}
+
+.history-session-boundary--horizontal-time .history-session-boundary__line {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+}
+
+.history-session-boundary__label {
+  position: relative;
+  z-index: 1;
+  padding: 4px 8px;
+  border: 1px solid currentColor;
+  border-radius: 9999px;
+  background: #11151c;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.history-session-boundary--horizontal-time .history-session-boundary__label {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-90deg);
+}
+
 .history-flow .react-flow__controls {
   overflow: hidden;
   border: 1px solid #3b4352;

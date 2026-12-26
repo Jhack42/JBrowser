@@ -37,7 +37,7 @@ function getActivityLabel(event: BrowserActivityEvent): string {
     case 'session_started':
       return 'Se inició el navegador'
     case 'session_ended':
-      return 'Se cerró la ventana del navegador'
+      return 'Se cerró el navegador'
     case 'window_focused':
       return 'Ventana enfocada'
     case 'window_blurred':
@@ -71,10 +71,20 @@ interface HistoryDayNodeData extends Record<string, unknown> {
   label: string
 }
 
+interface HistorySessionBoundaryNodeData extends Record<string, unknown> {
+  event: BrowserActivityEvent
+  vertical: boolean
+}
+
 type HistoryFlowNode = Node<HistoryFlowNodeData, 'history-event'>
 type HistoryDayNode = Node<HistoryDayNodeData, 'history-day'>
-type TimelineNode = HistoryFlowNode | HistoryDayNode
+type HistorySessionBoundaryNode = Node<HistorySessionBoundaryNodeData, 'history-session-boundary'>
+type TimelineNode = HistoryFlowNode | HistoryDayNode | HistorySessionBoundaryNode
 type TimelineDirection = 'TB' | 'BT' | 'LR' | 'RL'
+
+function isSessionBoundaryEvent(event: BrowserActivityEvent): boolean {
+  return event.type === 'session_started' || event.type === 'session_ended'
+}
 
 function HistoryFlowEventNode({ data }: NodeProps<HistoryFlowNode>): React.JSX.Element {
   const { event } = data
@@ -88,11 +98,7 @@ function HistoryFlowEventNode({ data }: NodeProps<HistoryFlowNode>): React.JSX.E
 
   return (
     <article className="w-[238px] rounded-xl border border-[#3b4352] bg-[#1b2029] p-3 text-[#e8eaf0] shadow-[0_8px_24px_rgb(0,0,0,0.28)]">
-      <Handle
-        className="!h-2.5 !w-2.5 !border-2 !border-[#111318] !bg-[#8ab4f8]"
-        position={data.targetPosition}
-        type="target"
-      />
+      <Handle position={data.targetPosition} type="target" />
       <div className="flex items-start justify-between gap-2">
         <strong className="min-w-0 text-[11px] font-semibold leading-4">
           {getActivityLabel(event)}
@@ -129,11 +135,7 @@ function HistoryFlowEventNode({ data }: NodeProps<HistoryFlowNode>): React.JSX.E
           Abrir página
         </button>
       )}
-      <Handle
-        className="!h-2.5 !w-2.5 !border-2 !border-[#111318] !bg-[#8ab4f8]"
-        position={data.sourcePosition}
-        type="source"
-      />
+      <Handle position={data.sourcePosition} type="source" />
     </article>
   )
 }
@@ -146,9 +148,34 @@ function HistoryFlowDayNode({ data }: NodeProps<HistoryDayNode>): React.JSX.Elem
   )
 }
 
+function HistorySessionBoundaryNodeView({
+  data
+}: NodeProps<HistorySessionBoundaryNode>): React.JSX.Element {
+  const started = data.event.type === 'session_started'
+  const label = started ? 'Navegador iniciado' : 'Navegador cerrado'
+  const time = new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit'
+  }).format(data.event.occurredAt)
+
+  return (
+    <div
+      aria-label={`${label} · ${time}`}
+      className={`history-session-boundary ${data.vertical ? 'history-session-boundary--vertical-time' : 'history-session-boundary--horizontal-time'} ${started ? 'history-session-boundary--started' : 'history-session-boundary--ended'}`}
+    >
+      <span aria-hidden="true" className="history-session-boundary__line" />
+      <span className="history-session-boundary__label">
+        {label} · {time}
+      </span>
+    </div>
+  )
+}
+
 const historyNodeTypes = {
   'history-event': HistoryFlowEventNode,
-  'history-day': HistoryFlowDayNode
+  'history-day': HistoryFlowDayNode,
+  'history-session-boundary': HistorySessionBoundaryNodeView
 }
 
 const timelineDirections: { value: TimelineDirection; label: string }[] = [
@@ -483,6 +510,20 @@ export default function BrowserHistoryPage(): React.JSX.Element {
         const laneId = event.tabId ?? `session:${event.sessionId}`
         const lane = laneByTab.get(laneId) ?? 0
         const timeOffset = mainOffset + headerSpace + index * eventStep
+        if (isSessionBoundaryEvent(event)) {
+          const boundaryWidth = vertical ? headerWidth : 36
+          const boundaryHeight = vertical ? 36 : headerHeight
+          nodes.push({
+            id: event.id,
+            type: 'history-session-boundary',
+            position: vertical
+              ? { x: 15, y: reverse ? -timeOffset - boundaryHeight : timeOffset }
+              : { x: reverse ? -timeOffset - boundaryWidth : timeOffset, y: 15 },
+            style: { width: boundaryWidth, height: boundaryHeight },
+            data: { event, vertical }
+          })
+          return
+        }
         nodes.push({
           id: event.id,
           type: 'history-event',
@@ -495,7 +536,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
                 x: reverse ? -timeOffset - eventWidth : timeOffset,
                 y: lane * 190 + 30
               },
-          style: { width: eventWidth, height: eventHeight },
+          style: { width: eventWidth },
           data: {
             event,
             onOpen: (url) => openVisit(url, 'current'),
@@ -510,24 +551,27 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       mainOffset += headerSpace + dayEvents.length * eventStep + 28
     }
 
-    const edges: Edge[] = visibleTimeline.slice(1).map((event, index) => {
-      const previous = visibleTimeline[index]
+    const edges: Edge[] = []
+    for (let index = 1; index < visibleTimeline.length; index += 1) {
+      const event = visibleTimeline[index]
+      const previousEvent = visibleTimeline[index - 1]
+      if (isSessionBoundaryEvent(previousEvent) || isSessionBoundaryEvent(event)) continue
       const sameTab =
-        previous.tabId === event.tabId &&
-        (event.tabId !== null || previous.sessionId === event.sessionId)
-      return {
-        id: `${previous.id}->${event.id}`,
-        source: previous.id,
+        previousEvent.tabId === event.tabId &&
+        (event.tabId !== null || previousEvent.sessionId === event.sessionId)
+      edges.push({
+        id: `${previousEvent.id}->${event.id}`,
+        source: previousEvent.id,
         target: event.id,
-        type: 'smoothstep',
+        type: sameTab ? 'straight' : 'default',
         markerEnd: { type: MarkerType.ArrowClosed, color: sameTab ? '#72a9ff' : '#c39bff' },
         style: {
           stroke: sameTab ? '#72a9ff' : '#c39bff',
           strokeWidth: 2,
           ...(sameTab ? {} : { strokeDasharray: '5 4' })
         }
-      }
-    })
+      })
+    }
     return { nodes, edges }
   }, [flowDirection, openVisit, visibleTimeline])
 

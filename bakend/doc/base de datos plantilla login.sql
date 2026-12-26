@@ -411,7 +411,8 @@ CREATE INDEX IF NOT EXISTS idx_browser_navigation_tab_time
 CREATE INDEX IF NOT EXISTS idx_browser_navigation_url
     ON browser_navigation_entries USING HASH (url);
 
--- Eventos para reconstruir cambios de pestana/ventana y acciones de pagina.
+-- session_started y session_ended delimitan cada ejecucion completa del navegador;
+-- los demas eventos reconstruyen cambios de pestana/ventana y acciones de pagina.
 -- No almacenar teclas, contenido DOM, selectores ni valores de formularios.
 -- La captura de interacciones de pagina es opt-in por dispositivo.
 CREATE TABLE IF NOT EXISTS browser_activity_events (
@@ -457,6 +458,9 @@ CREATE TABLE IF NOT EXISTS browser_activity_events (
 
 CREATE INDEX IF NOT EXISTS idx_browser_activity_session_timeline
     ON browser_activity_events(browser_session_id, occurred_at, sequence_number);
+CREATE INDEX IF NOT EXISTS idx_browser_activity_session_tab_navigation
+    ON browser_activity_events(browser_session_id, tab_id, sequence_number DESC)
+    WHERE event_type = 'navigation' AND tab_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_browser_activity_tab_timeline
     ON browser_activity_events(tab_id, occurred_at, sequence_number)
     WHERE tab_id IS NOT NULL;
@@ -466,7 +470,7 @@ CREATE INDEX IF NOT EXISTS idx_browser_activity_type_timeline
 COMMENT ON TABLE browser_navigation_entries IS
     'Recorrido cronologico de cada pestana; previous_entry_id enlaza la visita anterior de esa pestana.';
 COMMENT ON TABLE browser_activity_events IS
-    'Linea temporal de toda la sesion: navegaciones, cambios entre pestanas y actividad permitida.';
+    'Linea temporal de la ejecucion del navegador: inicio/cierre, navegaciones, cambios entre pestanas y actividad permitida.';
 COMMENT ON COLUMN browser_sessions.last_event_sequence IS
     'Mayor correlativo de actividad aceptado para esta sesion del navegador.';
 COMMENT ON COLUMN browser_navigation_entries.occurred_at IS

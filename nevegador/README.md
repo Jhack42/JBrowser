@@ -4,6 +4,14 @@ An Electron application with React and TypeScript
 
 este proyecto funciona con pnpm
 
+## Backend JBrowser
+
+The backend is published at `https://jbrowser.jakdev.com`; production API
+requests use that HTTPS origin, while the backend service listens internally on
+port `9013`. The renderer Content Security Policy permits connections to this
+origin. The Electron application does not yet implement account or
+authentication API calls.
+
 ## Navegación web
 
 La interfaz del navegador se encuentra en `src/renderer/src/components/browser`.

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Script de ejecución de Spring Boot
-# Toda la configuración está en application.yml
+# Script de ejecución de Quarkus
+# La configuración está en src/main/resources/application.properties
 
 is_windows=false
 case "$(uname -s)" in
@@ -18,18 +18,18 @@ if [ "$is_windows" = false ]; then
   fi
 fi
 
-echo "Iniciando Spring Boot..."
+echo "Iniciando Quarkus..."
 echo ""
-echo "Puerto: 9011"
-echo "OAuth2: Google configurado en application.yml"
-echo "Redirect URI: https://videobakend.jakdev.com/api/auth/google/callback"
+echo "Puerto: 9013"
+echo "OAuth2: Google configurado en application.properties"
+echo "Redirect URI: https://jbrowser.jakdev.com/api/auth/google/callback"
 echo ""
 
-# Ejecutar Spring Boot
+# Ejecutar Quarkus en modo desarrollo
 if [ "$is_windows" = true ]; then
-  ./gradlew.bat bootRun
+  ./gradlew.bat quarkusDev
 else
-  ./gradlew bootRun
+  ./gradlew quarkusDev
 fi
 
 echo ""

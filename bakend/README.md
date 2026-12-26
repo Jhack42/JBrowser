@@ -13,18 +13,20 @@ You can run your application in dev mode that enables live coding using:
 ```
 
 > **_NOTE:_** Quarkus Dev UI is available only in dev mode at
-> <http://localhost:9011/q/dev/>.
+> <http://localhost:9013/q/dev/>.
 
 The application binds to `0.0.0.0` in dev mode so it can be reached from other
 devices on your local network. On the computer running Quarkus, find its LAN
-IPv4 address with `hostname -I`, then open `http://<LAN-IP>:9011/` on another
+IPv4 address with `hostname -I`, then open `http://<LAN-IP>:9013/` on another
 device. For example, if the address is `192.168.1.49`, use
-`http://192.168.1.49:9011/`. The JSON endpoint is at
-`http://<LAN-IP>:9011/api/health/connections`; locally, use
-<http://localhost:9011/>. If a host firewall is enabled, allow inbound TCP
-connections to port `9011` from your trusted local subnet only. Binding to
+`http://192.168.1.49:9013/`. The JSON endpoint is at
+`http://<LAN-IP>:9013/api/health/connections`; locally, use
+<http://localhost:9013/>. If a host firewall is enabled, allow inbound TCP
+connections to port `9013` from your trusted local subnet only. Binding to
 `0.0.0.0` listens on every network interface; do not forward this dev server's
-port to the public internet.
+port to the public internet. In production, expose the API through
+`https://jbrowser.jakdev.com` and proxy HTTPS traffic to the backend on port
+`9013`.
 
 The dashboard checks
 PostgreSQL, SMTP, Google OAuth configuration, MinIO, and the configured Python
@@ -34,8 +36,9 @@ connection.
 
 If a web frontend on another device calls the API directly, add that
 frontend's exact origin (including scheme and port) to `AUTH_CORS_ORIGINS` and
-`AUTH_FRONTEND_ORIGIN`. `https://youtube.jakdev.com` and the local Next.js
-origin are allowed by default. The API supports credentialed CORS requests and
+`AUTH_FRONTEND_ORIGIN`. `https://jbrowser.jakdev.com`,
+`https://youtube.jakdev.com`, and the local Next.js origin are allowed by
+default. The API supports credentialed CORS requests and
 preflight headers; do not use wildcard origins with credentialed cookies.
 Password-reset links use the requesting frontend's `Origin` (or `Referer` if
 `Origin` is absent) only when that origin is in `AUTH_FRONTEND_ORIGIN`. Other
@@ -157,6 +160,12 @@ src/main/java/org/benchmark/controller/login/
 ├── appkotlin/
 │   ├── MobileAuthController.java       # Mobile email/password, check, logout
 │   └── MobileOAuth2Controller.java     # Google sign-in for mobile
+├── electron/
+│   ├── AuthController.java            # Electron login, check, logout
+│   ├── GoogleOAuth2Controller.java    # Google OAuth with PKCE code exchange
+│   ├── RegisterController.java        # Register and verify email
+│   ├── PasswordResetController.java   # Forgot, validate, and reset password
+│   └── SetPasswordController.java     # Set password on an OAuth account
 ├── nextjs/
 │   ├── WebAuthController.java          # Web login, check, logout
 │   ├── GoogleOAuth2Controller.java     # Google OAuth browser flow
@@ -180,6 +189,9 @@ The migrated endpoints are:
   `POST /api/auth/reset-password`, and authenticated `POST /api/auth/set-password`
 - Google web OAuth at `/api/auth/google/{prepare,redirect,callback}` and mobile
   Google sign-in at `POST /api/mobile/auth/google`
+- Electron bearer-token auth under `/api/electron/auth`; Google OAuth returns
+  through `jbrowser://auth/callback` and exchanges a short-lived, PKCE-bound code
+  at `POST /api/electron/auth/google/exchange`
 
 Set the following environment variables before using authentication:
 
@@ -189,9 +201,10 @@ Set the following environment variables before using authentication:
 | `AUTH_JWT_SECRET` | Random secret of at least 32 UTF-8 bytes used to sign tokens |
 | `AUTH_FRONTEND_ORIGIN` | Comma-separated allowlist of frontend origins |
 | `AUTH_CORS_ORIGINS` | Comma-separated origins permitted to call the API with credentials |
+| `QUARKUS_HTTP_PORT` | HTTP listener port (defaults to `9013`) |
 | `AUTH_COOKIE_SECURE` | Set to `true` behind HTTPS; use `false` only for local development |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | SMTP settings |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Google OAuth client configuration |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `GOOGLE_ELECTRON_REDIRECT_URI` | Google OAuth clients/callbacks; production callbacks use `https://jbrowser.jakdev.com` |
 
 The `auth_sessions` table and the existing user, role, provider, user-role,
 user-provider, and password-reset tables must already exist in the manually
@@ -204,7 +217,7 @@ Do not use wildcard origins with credentialed cookies.
 ## Application configuration
 
 The Spring `application.yml` settings have been translated to Quarkus
-properties in `src/main/resources/application.properties`. The HTTP server listens on port `9011` and accepts request bodies up to `5G`,
+properties in `src/main/resources/application.properties`. The HTTP server listens on port `9013` by default and accepts request bodies up to `5G`,
 matching the Spring multipart upload limit. Quarkus does not use Tomcat's
 `max-swallow-size` setting.
 
@@ -214,7 +227,8 @@ environment overrides for the migrated infrastructure settings include:
 
 - Database: `DATABASE_URL`, `DATABASE_USERNAME`
 - Mail: `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_FROM`
-- OAuth: `GOOGLE_CLIENT_ID`, `GOOGLE_REDIRECT_URI`
+- OAuth: `GOOGLE_CLIENT_ID`, `GOOGLE_REDIRECT_URI`,
+  `GOOGLE_ELECTRON_REDIRECT_URI`
 - MinIO: `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_BUCKET`, `MINIO_PUBLIC_URL`
 - Local storage: `STORAGE_BASE_PATH`, `STORAGE_MOVIES_PATH`,
   `STORAGE_SERIES_PATH`, `STORAGE_MUSIC_PATH`

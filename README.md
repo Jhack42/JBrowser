@@ -16,7 +16,7 @@ JBrowser/
 ### Components
 
 - **nevegador:** Main browser application, responsible for the user interface and browsing experience.
-- **bakend:** Backend component containing the server-side functionality and services required by the project.
+- **bakend:** Quarkus backend, listening on port `9013` by default and published at `https://jbrowser.jakdev.com` behind the production HTTPS proxy.
 
 ## 🚀 Project Goals
 

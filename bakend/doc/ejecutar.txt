@@ -1,0 +1,12 @@
+Desarrollo	./gradlew quarkusDev
+Desarrollo (script)	bash ./run-with-env.sh
+Compilar JVM	./gradlew build
+Compilar sin tests	./gradlew build -x test
+Ejecutar producción JVM	java -jar build/quarkus-app/quarkus-run.jar
+Compilar Native	./gradlew build -Dquarkus.native.enabled=true
+Compilar Native con Docker	./gradlew build -Dquarkus.native.enabled=true -Dquarkus.native.container-build=true
+Limpiar compilaciones	./gradlew clean
+
+
+
+chmod +x gradlew

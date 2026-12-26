@@ -84,14 +84,18 @@ replace `MAIL_PASSWORD` with a current Google App Password and verify that
 To watch these messages while testing email delivery, run `tail -f
 logs/quarkus.log` from the project directory.
 
-The Next.js web login persists sessions in the existing Spring-compatible
-`spring_session` table and sends the `LUNA_SESSION` cookie. It does not keep
-those sessions in process memory, and it does not create or migrate the Spring
-session tables. The existing `spring_session_attributes` table is left
-untouched; Quarkus resolves web sessions from `principal_name` in
-`spring_session`. Mobile and Google JWT sessions continue to use
-`auth_sessions`, which must already exist in the manually managed schema. In
-dev mode, if `AUTH_JWT_SECRET` is not set, Quarkus creates
+Create a new PostgreSQL database, then run
+[`doc/base de datos plantilla login.sql`](doc/base%20de%20datos%20plantilla%20login.sql)
+to create the JBrowser authentication schema and initial `LOCAL`/`GOOGLE`
+providers and roles. The script includes accounts, provider links, roles,
+password-reset tokens, revocable `auth_sessions` for bearer tokens, the
+`spring_session` table used by web-cookie endpoints, and the JBrowser app
+redirect configuration. Email-verification tokens are stored on the user
+record. It intentionally omits unrelated permission/navigation catalogs,
+device-tracking tables, login-attempt history, and Spring session attributes.
+
+Quarkus does not create or migrate this schema at startup. In dev mode, if
+`AUTH_JWT_SECRET` is not set, Quarkus creates
 a random signing secret at
 `~/.config/quarkus-java-native/auth-jwt.secret` with owner-only permissions and
 reuses it on subsequent starts. Keep this file to keep existing JWT sessions
@@ -148,10 +152,10 @@ If you want to learn more about building native executables, please consult <htt
 
 ## Authentication
 
-The authentication API is implemented in Java and uses the existing PostgreSQL
-authentication schema from `spring_boot_kotlin`. Password hashes remain BCrypt
-compatible. Browser clients receive a revocable JWT in an HttpOnly cookie;
-mobile clients receive the same JWT in the response and send it as a Bearer token.
+The authentication API is implemented in Java and uses the JBrowser PostgreSQL
+schema described below. Password hashes use BCrypt. Web clients receive a
+revocable session ID in an HttpOnly cookie; Electron and mobile clients receive
+a revocable JWT and send it as a Bearer token.
 
 Controllers are separated by client and operation, following the Spring project:
 
@@ -206,9 +210,6 @@ Set the following environment variables before using authentication:
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | SMTP settings |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `GOOGLE_ELECTRON_REDIRECT_URI` | Google OAuth clients/callbacks; production callbacks use `https://jbrowser.jakdev.com` |
 
-The `auth_sessions` table and the existing user, role, provider, user-role,
-user-provider, and password-reset tables must already exist in the manually
-managed PostgreSQL schema. Quarkus does not create them.
 Set `AUTH_DEV_EXPOSE_TOKENS=true` only in a local development environment to
 include verification/reset tokens in responses when email delivery is unavailable.
 
@@ -237,8 +238,8 @@ environment overrides for the migrated infrastructure settings include:
   `VIDEO_WINDOWS_OUTPUT_DIRECTORY`, `VIDEO_BACKEND_BASE_URL`
 - Logging: `APP_LOG_LEVEL`, `AUTH_SQL_LOG`
 
-Spring Session JDBC is not carried over: Quarkus authentication uses signed JWTs
-with revocable session records in `auth_sessions`. The existing Spring
+The web-cookie endpoints use `spring_session`; Electron and mobile use signed
+JWTs with revocable records in `auth_sessions`. The existing Spring
 configuration contained live database, SMTP, Google OAuth, and MinIO
 credentials. They were not copied; rotate those credentials and keep their new
 values outside the repository.

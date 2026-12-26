@@ -12,6 +12,10 @@ port `9013`. The renderer Content Security Policy permits connections to this
 origin. The Electron application does not yet implement account or
 authentication API calls.
 
+The browser logo source is [`doc/Logo.png`](doc/Logo.png). The Electron window
+and platform installers use generated copies in `resources/icon.png`,
+`build/icon.png`, `build/icon.ico`, and `build/icon.icns`.
+
 ## Navegación web
 
 La interfaz del navegador se encuentra en `src/renderer/src/components/browser`.

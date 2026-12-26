@@ -436,6 +436,7 @@ CREATE TABLE IF NOT EXISTS browser_activity_events (
     client_event_id UUID NOT NULL,
     window_id UUID REFERENCES browser_windows(id) ON DELETE CASCADE,
     tab_id UUID REFERENCES browser_tabs(id) ON DELETE CASCADE,
+    previous_tab_id UUID REFERENCES browser_tabs(id) ON DELETE SET NULL,
     tab_sort_order INTEGER CHECK (tab_sort_order IS NULL OR tab_sort_order >= 0),
     tab_title VARCHAR(1000),
     navigation_entry_id UUID REFERENCES browser_navigation_entries(id) ON DELETE SET NULL,
@@ -488,6 +489,8 @@ ALTER TABLE browser_activity_events
     ADD COLUMN IF NOT EXISTS tab_title VARCHAR(1000);
 ALTER TABLE browser_activity_events
     ADD COLUMN IF NOT EXISTS navigation_source VARCHAR(12);
+ALTER TABLE browser_activity_events
+    ADD COLUMN IF NOT EXISTS previous_tab_id UUID;
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -550,6 +553,8 @@ COMMENT ON COLUMN browser_activity_events.tab_sort_order IS
     'Instantanea del orden de la pestana al ocurrir el evento.';
 COMMENT ON COLUMN browser_activity_events.tab_title IS
     'Instantanea del titulo de la pestana al ocurrir el evento.';
+COMMENT ON COLUMN browser_activity_events.previous_tab_id IS
+    'Pestaña activa antes de tab_activated; permite reconstruir desde dónde cambió el usuario.';
 
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
     id BIGSERIAL PRIMARY KEY,

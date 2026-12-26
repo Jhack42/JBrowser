@@ -241,3 +241,315 @@ Antes de modificar el proyecto, inspecciona su estructura y conserva todo lo que
 Al terminar, ejecuta la compilación y las pruebas disponibles.
 
 **Prioridad absoluta:** mantener la misma filosofía tecnológica de JTube y JMusic, especialmente Kotlin, Jetpack Compose y Material 3, consiguiendo una interfaz profesional, moderna y coherente con la identidad de JBrowser.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# Proyecto JBrowser — Desarrollo de navegador Android con Jetpack Compose y Material 3
+
+Quiero desarrollar JBrowser, un navegador web para Android con una identidad visual propia.
+
+La filosofía tecnológica y de diseño debe seguir la misma línea de mis proyectos JTube y JMusic.
+
+IMPORTANTE: Quiero reutilizar la misma filosofía de desarrollo Android, utilizando Kotlin, Jetpack Compose y Material 3 como tecnologías principales.
+
+No quiero desarrollar la interfaz utilizando XML ni vistas Android tradicionales.
+
+Toda la interfaz debe construirse con Jetpack Compose.
+
+## 1. Tecnologías principales
+
+Utilizar las siguientes tecnologías:
+
+### Lenguaje e interfaz
+
+- Kotlin.
+- Jetpack Compose.
+- Material 3.
+- Material Icons Extended.
+- Compose UI.
+- Compose Foundation.
+- Compose Animation.
+
+### Sistema de diseño
+
+- Material 3 ColorScheme.
+- Material Theme.
+- Material You.
+- Dynamic Color.
+- Typography.
+- Shapes.
+- Surface.
+- Scaffold.
+- NavigationBar.
+- NavigationRail cuando corresponda.
+- ModalBottomSheet.
+- DropdownMenu.
+- SnackbarHost.
+- Custom Components.
+
+### Arquitectura
+
+- AndroidX Navigation Compose.
+- ViewModel.
+- Lifecycle ViewModel Compose.
+- Kotlin Coroutines.
+- StateFlow.
+- MutableStateFlow.
+- Repository Pattern.
+
+### Navegación web
+
+- Android WebView como motor de navegación.
+- AndroidView para integrar WebView dentro de Jetpack Compose.
+- WebChromeClient.
+- WebViewClient.
+- WebSettings.
+- Gestión de cookies y almacenamiento web.
+- DownloadManager para descargas cuando corresponda.
+
+### Imágenes
+
+- Coil 3.
+- AsyncImage.
+- Carga de favicons y recursos visuales.
+
+### Animaciones
+
+- AnimatedVisibility.
+- AnimatedContent.
+- updateTransition.
+- animateContentSize.
+- Animatable.
+- graphicsLayer.
+- Shared Element Transitions cuando sean compatibles y aporten valor.
+- Gestos personalizados mediante Pointer Input.
+
+### Construcción
+
+- Gradle Kotlin DSL.
+- Version Catalog.
+- gradle/libs.versions.toml.
+
+Centralizar todas las dependencias y utilizar versiones estables y compatibles.
+
+## 2. Filosofía de diseño
+
+Quiero mantener la misma filosofía visual de JTube y JMusic.
+
+Utilizar Material 3 como base del sistema visual, pero desarrollar una identidad propia para JBrowser.
+
+No quiero una aplicación que simplemente utilice los componentes predeterminados sin personalización.
+
+Quiero trabajar especialmente:
+
+- ColorScheme personalizado.
+- Tema claro y oscuro.
+- Colores dinámicos de Android.
+- Tipografía.
+- Formas.
+- Bordes.
+- Elevaciones.
+- Superficies.
+- Espaciados.
+- Iconografía.
+- Componentes reutilizables.
+- Estados interactivos.
+- Animaciones.
+
+La apariencia debe ser moderna, minimalista, elegante y profesional.
+
+## 3. Componentes visuales del navegador
+
+Construir mediante Jetpack Compose:
+
+- Barra superior.
+- Barra de pestañas.
+- Barra de direcciones.
+- Controles de navegación.
+- Menús contextuales.
+- Paneles laterales.
+- Página de inicio.
+- Tarjetas de accesos rápidos.
+- Pantalla de historial.
+- Pantalla de marcadores.
+- Pantalla de descargas.
+- Pantalla de configuración.
+- Diálogos.
+- Bottom Sheets.
+- Controles flotantes.
+
+Todos los componentes deben integrarse con el Design System de Material 3 personalizado.
+
+## 4. Animaciones
+
+Utilizar Compose Animation para desarrollar interacciones fluidas.
+
+Prestar especial atención a:
+
+- Apertura y cierre de pestañas.
+- Cambio de pestañas.
+- Expansión de paneles.
+- Apertura de menús.
+- Animaciones de la barra de direcciones.
+- Aparición de sugerencias.
+- Transiciones entre pantallas.
+- Estados de carga.
+- Interacciones táctiles.
+
+Las animaciones deben ser naturales y mantener un buen rendimiento.
+
+## 5. Motor de navegación
+
+Utilizar Android WebView como motor de navegación web e integrarlo correctamente con Jetpack Compose.
+
+La interfaz debe estar desacoplada del motor WebView.
+
+Implementar una capa independiente para gestionar:
+
+- Instancias de WebView.
+- Navegación.
+- Historial.
+- Pestañas.
+- Carga de páginas.
+- JavaScript.
+- Cookies.
+- Descargas.
+- Permisos web.
+- Comunicación con la interfaz.
+
+No colocar toda la lógica del navegador directamente dentro de los composables.
+
+## 6. Arquitectura
+
+Organizar el proyecto por funcionalidades.
+
+Separar:
+
+- core/theme
+- core/designsystem
+- core/navigation
+- core/common
+- browser/engine
+- browser/tabs
+- browser/navigation
+- features/home
+- features/search
+- features/bookmarks
+- features/history
+- features/downloads
+- features/settings
+
+Adaptar esta estructura al proyecto existente.
+
+## 7. Compatibilidad
+
+Utilizar:
+
+- Kotlin.
+- Jetpack Compose.
+- Material 3.
+- AndroidX.
+- Gradle Kotlin DSL.
+- Version Catalog.
+
+Mantener la compatibilidad con la configuración Android existente y evitar actualizar versiones innecesariamente.
+
+## 8. Reglas importantes
+
+- No utilizar XML para construir interfaces.
+- No utilizar layouts tradicionales para las pantallas.
+- No mezclar lógica de navegación con componentes visuales.
+- No colocar toda la aplicación en MainActivity.
+- No duplicar componentes.
+- No utilizar estilos arbitrarios.
+- Centralizar el sistema visual.
+- Mantener el código modular.
+- Utilizar estados reactivos.
+- Priorizar el rendimiento.
+- Mantener la arquitectura preparada para futuras ampliaciones.
+
+## 9. Resultado esperado
+
+Quiero un navegador Android real, con:
+
+1. Interfaz desarrollada completamente con Jetpack Compose.
+2. Material 3 personalizado.
+3. Design System propio.
+4. Tema claro y oscuro.
+5. Colores dinámicos.
+6. Navegación web mediante WebView.
+7. Sistema de pestañas.
+8. Barra de direcciones.
+9. Página de inicio.
+10. Historial.
+11. Marcadores.
+12. Descargas.
+13. Configuración.
+14. Animaciones personalizadas.
+15. Componentes reutilizables.
+16. Arquitectura modular.
+
+Antes de modificar el proyecto, inspecciona su estructura y conserva todo lo que ya funcione.
+
+Al terminar, ejecuta la compilación y las pruebas disponibles.
+
+Prioridad absoluta: mantener la misma filosofía tecnológica de JTube y JMusic, especialmente Kotlin, Jetpack Compose y Material 3, consiguiendo una interfaz profesional, moderna y coherente con la identidad de JBrowser. claro el motor va ser Android System WebView
+
+■ Conversation interrupted - use /feedback if something went wrong
+You approved codex to run .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest this time
+You approved codex to run .\gradlew.bat :app:checkDebugAarMetadata --stacktrace this time
+You approved codex to run .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --console=plain this time
+You approved codex to run .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --console=plain this time
+You approved codex to run Get-Content app\src\main\res\values\themes.xml; Get-Content app\src\androidTe... this time
+You approved codex to run git rev-parse --show-toplevel; git status --short --untracked-files=all -- ap... this time
+You approved codex to run git diff -- app/build.gradle.kts app/src/main/java/com/example/myapplication/... this time
+You approved codex to run git status --short --untracked-files=all -- .; git diff --stat -- . this time
+You approved codex to run git diff --name-only HEAD -- app/app/build.gradle.kts app/app/src/main/java/c... this time
+You approved codex to run .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --console=plain this time
+You approved codex to always run commands that start with adb devices
+You approved codex to run Get-Content local.properties; Get-Command adb -ErrorAction SilentlyContinue |... this time
+You approved codex to always run commands that start with & 'C:\Users\cacer\AppData\Local\Android\Sdk\platform-tools\adb.exe' devices
+You approved codex to always run commands that start with ".\\gradlew.bat" :app:connectedDebugAndroidTest '--console=plain'
+You approved codex to always run commands that start with ".\\gradlew.bat" :app:assembleDebug :app:testDebugUnitTest :app:connectedDebu...
+You approved codex to always run commands that start with ".\\gradlew.bat" :app:assembleDebug '--console=plain'
+You approved codex to always run commands that start with & 'C:\Users\cacer\AppData\Local\Android\Sdk\platform-tools\adb.exe' install -...
+You approved codex to always run commands that start with & 'C:\Users\cacer\AppData\Local\Android\Sdk\platform-tools\adb.exe' shell am ...
+You approved codex to always run commands that start with & 'C:\Users\cacer\AppData\Local\Android\Sdk\platform-tools\adb.exe' shell pid...
+You approved codex to always run commands that start with rg -n 'BookmarkBorder|AsyncImage|SiteFavicon|UriLabel|ui.unit' "app\\src\\mai...
+You approved codex to always run commands that start with & 'C:\Users\cacer\AppData\Local\Android\Sdk\platform-tools\adb.exe' shell am ...
+You approved codex to always run commands that start with & 'C:\Users\cacer\AppData\Local\Android\Sdk\platform-tools\adb.exe' shell pid...
+Implementé JBrowser con UI en Jetpack Compose y Material 3, y Android System WebView integrado mediante AndroidView. Organicé la app por funcionalidades dentro del módulo existente.
+
+- Interfaz y navegación: tema propio claro/oscuro, colores dinámicos, inicio con accesos rápidos, barra de direcciones, pestañas y pantallas de historial, marcadores, descargas y configuración. El grafo de Navigation Compose quedó en JBrowserApp.kt.
+- Motor y estado: BrowserEngine.kt usa el WebView del sistema y conserva el estado al cambiar de pestaña. BrowserViewModel.kt gestiona el estado reactivo; BrowserRepository.kt guarda historial y marcadores, y usa DownloadManager.
+- Componentes y búsqueda: separé la barra de direcciones en AddressBar.kt y el favicon reutilizable en SiteFavicon.kt. Los sitios seguros pueden solicitar cámara o micrófono con confirmación; la ubicación web permanece desactivada.
+- Versiones: conservé AGP 9.0.1 y API 36.1. Ajusté Core KTX a 1.18.0 y Lifecycle a 2.10.0 porque las versiones iniciales exigían API 37 y AGP 9.1. Las notas de Core documentan el soporte de API 36.1 en 1.18.0; las notas de Lifecycle registran 2.10.0 como versión estable.
+
+Verificación: assembleDebug, testDebugUnitTest y connectedDebugAndroidTest finalizaron correctamente; la prueba instrumentada pasó en el emulador Pixel 6. También instalé y abrí el APK final, y comprobé que el proceso siguiera activo. El artefacto está en app-debug.apk.

@@ -156,6 +156,7 @@ export interface BrowserActivityEvent {
   sessionId: string
   windowId?: string
   tabId: string | null
+  previousTabId?: string | null
   tabSortOrder: number | null
   tabTitle: string | null
   navigationSource: BrowserNavigationSource | null

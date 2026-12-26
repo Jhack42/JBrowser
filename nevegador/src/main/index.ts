@@ -998,16 +998,18 @@ function leavePlayerFullscreen(session: WindowSession, exitPage = true): void {
     })
 }
 
-function setActiveTab(session: WindowSession, tabId: string): void {
+function setActiveTab(session: WindowSession, tabId: string, recordActivation = true): void {
   const changed = session.activeTabId !== tabId
+  const previousTabId = session.activeTabId || null
   if (session.activeTabId !== tabId) leavePlayerFullscreen(session)
   session.activeTabId = tabId
-  if (changed) {
+  if (changed && recordActivation) {
     const tab = session.tabs.get(tabId)
     if (tab) {
       recordHistoryActivity(session, 'tab_activated', tab, {
         url: tab.state.url,
-        title: tab.state.title
+        title: tab.state.title,
+        previousTabId
       })
     }
   }
@@ -1219,6 +1221,7 @@ function synchronizeHistoryEvent(event: BrowserActivityEvent): Promise<void> {
         sessionId: event.sessionId,
         windowId: event.windowId,
         tabId: event.tabId,
+        previousTabId: event.previousTabId ?? null,
         tabSortOrder,
         tabTitle: tabRecord?.state.title ?? event.title ?? null,
         eventId: event.id,
@@ -1360,6 +1363,7 @@ function recordHistoryActivity(
     title?: string
     destinationUrl?: string
     navigationSource?: 'manual' | 'automatic'
+    previousTabId?: string | null
   } = {},
   allowDuringQuitting = false
 ): void {
@@ -1381,6 +1385,7 @@ function recordHistoryActivity(
         ? { destinationUrl: details.destinationUrl }
         : {}),
       navigationSource: details.navigationSource ?? null,
+      previousTabId: details.previousTabId ?? null,
       ...(details.interactionType ? { interactionType: details.interactionType } : {}),
       ...(details.targetType ? { targetType: details.targetType } : {}),
       ...(type === 'page_interaction' ? {} : { interactionType: null, targetType: null })
@@ -1416,7 +1421,7 @@ function addTab(session: WindowSession, loadHomePage = true): BrowserTab {
     url: tab.state.url,
     title: tab.state.title
   })
-  setActiveTab(session, tab.state.id)
+  setActiveTab(session, tab.state.id, false)
   for (const item of session.tabs.values()) item.view?.setVisible(false)
   if (loadHomePage) {
     const view = createView(session, tab)
@@ -3436,7 +3441,7 @@ ipcMain.handle('browser:duplicate-tab', (event, tabId: string) => {
     url: duplicate.state.url,
     title: duplicate.state.title
   })
-  setActiveTab(session, duplicate.state.id)
+  setActiveTab(session, duplicate.state.id, false)
   if (duplicate.state.groupId) {
     moveTabRecord(session, duplicate.state.id, duplicate.state.groupId)
   } else {

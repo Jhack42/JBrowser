@@ -37,6 +37,7 @@ export interface BrowserActivityInput {
   title?: string | null
   destinationUrl?: string | null
   navigationSource?: BrowserActivityEvent['navigationSource']
+  previousTabId?: string | null
   occurredAt?: number
 }
 
@@ -228,6 +229,7 @@ export class BrowserHistoryStore {
       url: input.url ?? null,
       title: input.title ?? null,
       destinationUrl: input.destinationUrl ?? null,
+      previousTabId: input.previousTabId ?? null,
       occurredAt
     }
   }

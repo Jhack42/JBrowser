@@ -38,6 +38,7 @@ export interface BrowserHistorySyncEvent {
   sessionId: string
   windowId: string
   tabId: string | null
+  previousTabId: string | null
   tabSortOrder: number | null
   tabTitle: string | null
   eventId: string
@@ -62,6 +63,7 @@ export interface RemoteHistoryEvent {
   id: string
   sessionId: string
   tabId: string | null
+  previousTabId?: string | null
   tabSortOrder: number | null
   tabTitle: string | null
   type: string
@@ -356,6 +358,7 @@ export class ElectronAuthService {
               id: event.id,
               sessionId: event.sessionId,
               tabId: typeof event.tabId === 'string' ? event.tabId : null,
+              previousTabId: typeof event.previousTabId === 'string' ? event.previousTabId : null,
               tabSortOrder: typeof event.tabSortOrder === 'number' ? event.tabSortOrder : null,
               tabTitle: typeof event.tabTitle === 'string' ? event.tabTitle : null,
               type: event.type,

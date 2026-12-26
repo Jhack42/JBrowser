@@ -60,6 +60,7 @@ public class BrowserHistoryController {
             String sessionId,
             String windowId,
             String tabId,
+            String previousTabId,
             Integer tabSortOrder,
             String tabTitle,
             String eventId,
@@ -154,11 +155,12 @@ public class BrowserHistoryController {
                        e.page_url, e.page_title, e.destination_url, e.occurred_at,
                        COALESCE(e.tab_sort_order, bt.sort_order),
                        COALESCE(e.tab_title, bt.current_title),
-                       e.navigation_source
+                       e.navigation_source, previous_bt.client_tab_id
                 FROM browser_activity_events e
                 JOIN browser_sessions s ON s.id = e.browser_session_id
                 JOIN user_devices d ON d.id = s.device_id
                 LEFT JOIN browser_tabs bt ON bt.id = e.tab_id
+                LEFT JOIN browser_tabs previous_bt ON previous_bt.id = e.previous_tab_id
                 WHERE s.user_id = :userId AND d.installation_id = :installationId
                   AND d.revoked_at IS NULL
                 ORDER BY e.occurred_at DESC, e.sequence_number DESC
@@ -182,6 +184,7 @@ public class BrowserHistoryController {
             event.put("tabSortOrder", row[10] == null ? null : ((Number) row[10]).intValue());
             event.put("tabTitle", row[11]);
             event.put("navigationSource", row[12]);
+            event.put("previousTabId", row[13] == null ? null : row[13].toString());
             return event;
         }).toList();
         return Response.ok(Map.of("events", events)).build();
@@ -376,6 +379,8 @@ public class BrowserHistoryController {
                     .setParameter("sessionId", sessionId)
                     .setParameter("windowId", windowId)
                     .setParameter("tabId", tabId)
+                    .setParameter("previousClientTabId",
+                            request.previousTabId() == null ? null : parseUuid(request.previousTabId()))
                     .setParameter("entryId", eventId)
                     .setParameter("sequence", eventSequence.longValue())
                     .setParameter("previousEntry", previousEntries.isEmpty() ? null : previousEntries.get(0))
@@ -390,9 +395,13 @@ public class BrowserHistoryController {
         entityManager.createNativeQuery("""
                 INSERT INTO browser_activity_events
                     (browser_session_id, sequence_number, client_event_id, window_id, tab_id,
-                     tab_sort_order, tab_title, navigation_entry_id, event_type, interaction_type, target_type, page_url,
+                     previous_tab_id, tab_sort_order, tab_title, navigation_entry_id, event_type, interaction_type, target_type, page_url,
                      page_title, destination_url, navigation_source, occurred_at, timezone_id, utc_offset_minutes)
-                VALUES (:sessionId, :sequence, :eventId, :windowId, :tabId, :tabSortOrder, :tabTitle,
+                VALUES (:sessionId, :sequence, :eventId, :windowId, :tabId,
+                        (SELECT id FROM browser_tabs
+                         WHERE browser_session_id = :sessionId AND window_id = :windowId
+                           AND client_tab_id = :previousClientTabId),
+                        :tabSortOrder, :tabTitle,
                         :navigationEntryId, :eventType, :interactionType, :targetType, :pageUrl, :pageTitle,
                         :destinationUrl, :navigationSource, :occurredAt, :timezone, :offset)
                 ON CONFLICT (browser_session_id, client_event_id) DO NOTHING
@@ -548,6 +557,7 @@ public class BrowserHistoryController {
                 || parseUuid(request.sessionId()) == null || parseUuid(request.windowId()) == null
                 || parseUuid(request.eventId()) == null
                 || (request.tabId() != null && parseUuid(request.tabId()) == null)
+                || (request.previousTabId() != null && parseUuid(request.previousTabId()) == null)
                 || !EVENT_TYPES.contains(request.eventType())
                 || request.occurredAt() == null || parseOccurredAt(request.occurredAt()) == null) {
             return "Los datos del evento de historial no son válidos";

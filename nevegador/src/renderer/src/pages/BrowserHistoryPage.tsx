@@ -833,12 +833,17 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       })
 
       const headerSpace = vertical ? 60 : 280
-      const eventStep = vertical ? 168 : 300
+      const eventStep = vertical ? 132 : 260
       const startupAnchorEvent = dayEvents.find((event) => startupOpenIds.has(event.id))
       const startupAnchorIndex = startupAnchorEvent ? dayEvents.indexOf(startupAnchorEvent) : -1
+      let compactIndex = 0
       dayEvents.forEach((event, index) => {
         const isStartupOpen = startupOpenIds.has(event.id)
-        const timelineIndex = isStartupOpen && startupAnchorIndex >= 0 ? startupAnchorIndex : index
+        const timelineIndex = isStartupOpen
+          ? startupAnchorIndex
+          : index > startupAnchorIndex && startupAnchorIndex >= 0
+            ? startupAnchorIndex + 1 + compactIndex++
+            : index
         const timeOffset = mainOffset + headerSpace + timelineIndex * eventStep
         if (isSessionBoundaryEvent(event)) {
           const boundaryWidth = vertical ? headerWidth : 36
@@ -1047,6 +1052,12 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       const previousEvent = usableTimeline[index - 1]
       if (isSessionBoundaryEvent(previousEvent) || isSessionBoundaryEvent(event)) continue
       if (
+        event.type === 'tab_activated' &&
+        previousEvent.type === 'tab_opened' &&
+        previousEvent.tabId === event.tabId
+      )
+        continue
+      if (
         previousEvent.type === 'tab_opened' ||
         previousEvent.type === 'tab_closed' ||
         event.type === 'tab_opened' ||
@@ -1062,6 +1073,22 @@ export default function BrowserHistoryPage(): React.JSX.Element {
         source: previousEvent.id,
         target: event.id,
         type: sameTab ? 'straight' : 'default',
+        ...(event.type === 'tab_activated'
+          ? {
+              label: 'Cambio a otra pestaña',
+              labelStyle: {
+                fill: '#c7d9f5',
+                fontSize: 9,
+                fontWeight: 600
+              },
+              labelBgStyle: {
+                fill: '#1b2029',
+                fillOpacity: 0.95
+              },
+              labelBgPadding: [6, 3] as [number, number],
+              labelBgBorderRadius: 6
+            }
+          : {}),
         markerEnd: {
           type: MarkerType.ArrowClosed,
           color: automatic ? '#72d8ff' : sameTab ? '#72a9ff' : '#c39bff'

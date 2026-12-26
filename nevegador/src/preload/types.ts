@@ -132,6 +132,48 @@ export interface BrowserHistoryVisit {
   faviconUrl: string | null
   faviconFallbackUrl: string | null
   visitedAt: number
+  tabId?: string | null
+  sessionId?: string | null
+}
+
+export type BrowserActivityType =
+  | 'session_started'
+  | 'session_ended'
+  | 'window_focused'
+  | 'window_blurred'
+  | 'tab_opened'
+  | 'tab_activated'
+  | 'tab_closed'
+  | 'navigation'
+  | 'page_reloaded'
+  | 'page_interaction'
+
+export interface BrowserActivityEvent {
+  id: string
+  sessionId: string
+  windowId?: string
+  tabId: string | null
+  type: BrowserActivityType
+  interactionType:
+    | 'link_click'
+    | 'button_click'
+    | 'media_play'
+    | 'media_pause'
+    | 'scroll'
+    | 'form_submit'
+    | 'other'
+    | null
+  targetType: 'link' | 'button' | 'media' | 'form' | 'page' | 'other' | null
+  url: string | null
+  title: string | null
+  destinationUrl: string | null
+  occurredAt: number
+}
+
+export interface BrowserDevice {
+  id: string
+  name: string
+  lastSeenAt: number
 }
 
 export interface BrowserHistoryPage {
@@ -147,6 +189,15 @@ export interface BrowserHistoryQuery {
 
 export interface BrowserHistoryAPI {
   getPage: (query: BrowserHistoryQuery) => Promise<BrowserHistoryPage>
+  getTimeline: (deviceId?: string) => Promise<{
+    deviceId: string
+    localDeviceId: string
+    events: BrowserActivityEvent[]
+    devices: BrowserDevice[]
+    interactionTrackingEnabled: boolean
+    syncError?: string
+  }>
+  setInteractionTracking: (enabled: boolean) => Promise<void>
   deleteVisits: (ids: string[]) => Promise<void>
   clear: () => Promise<void>
   open: (url: string, disposition: 'current' | 'new') => Promise<void>

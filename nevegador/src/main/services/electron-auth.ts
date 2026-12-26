@@ -23,6 +23,51 @@ interface PendingGoogleLogin {
   expiresAt: number
 }
 
+export interface BrowserHistoryDeviceInfo {
+  installationId: string
+  deviceName: string
+  platform: 'windows' | 'macos' | 'linux'
+  osVersion: string
+  appVersion: string
+  locale: string
+  timezoneId: string
+}
+
+export interface BrowserHistorySyncEvent {
+  device: BrowserHistoryDeviceInfo
+  sessionId: string
+  windowId: string
+  tabId: string | null
+  eventId: string
+  eventType: string
+  interactionType: string | null
+  targetType: string | null
+  pageUrl: string | null
+  pageTitle: string | null
+  destinationUrl: string | null
+  occurredAt: string
+  utcOffsetMinutes: number
+}
+
+export interface RemoteHistoryDevice {
+  id: string
+  name: string
+  lastSeenAt: string
+}
+
+export interface RemoteHistoryEvent {
+  id: string
+  sessionId: string
+  tabId: string | null
+  type: string
+  interactionType: string | null
+  targetType: string | null
+  url: string | null
+  title: string | null
+  destinationUrl: string | null
+  occurredAt: string
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -245,6 +290,94 @@ export class ElectronAuthService {
       )
     }
     this.clearStoredSession()
+  }
+
+  async recordHistoryEvent(event: BrowserHistorySyncEvent): Promise<boolean> {
+    const response = await this.authenticatedRequest('/api/electron/history/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(event)
+    })
+    return response !== null
+  }
+
+  async setHistoryInteractionTracking(
+    device: BrowserHistoryDeviceInfo,
+    enabled: boolean
+  ): Promise<void> {
+    const registered = await this.authenticatedRequest('/api/electron/history/devices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(device)
+    })
+    if (!registered) return
+    await this.authenticatedRequest('/api/electron/history/devices/tracking', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ installationId: device.installationId, enabled })
+    })
+  }
+
+  async getHistoryDevices(): Promise<RemoteHistoryDevice[] | null> {
+    const response = await this.authenticatedRequest('/api/electron/history/devices', {
+      method: 'GET'
+    })
+    if (!response || !Array.isArray(response.devices)) return null
+    return response.devices.flatMap((device) =>
+      isRecord(device) &&
+      typeof device.id === 'string' &&
+      typeof device.name === 'string' &&
+      typeof device.lastSeenAt === 'string'
+        ? [{ id: device.id, name: device.name, lastSeenAt: device.lastSeenAt }]
+        : []
+    )
+  }
+
+  async getHistoryTimeline(installationId: string): Promise<RemoteHistoryEvent[] | null> {
+    const response = await this.authenticatedRequest(
+      `/api/electron/history/timeline?installationId=${encodeURIComponent(installationId)}`,
+      { method: 'GET' }
+    )
+    if (!response || !Array.isArray(response.events)) return null
+    return response.events.flatMap((event) =>
+      isRecord(event) &&
+      typeof event.id === 'string' &&
+      typeof event.sessionId === 'string' &&
+      typeof event.type === 'string' &&
+      typeof event.occurredAt === 'string'
+        ? [
+            {
+              id: event.id,
+              sessionId: event.sessionId,
+              tabId: typeof event.tabId === 'string' ? event.tabId : null,
+              type: event.type,
+              interactionType:
+                typeof event.interactionType === 'string' ? event.interactionType : null,
+              targetType: typeof event.targetType === 'string' ? event.targetType : null,
+              url: typeof event.url === 'string' ? event.url : null,
+              title: typeof event.title === 'string' ? event.title : null,
+              destinationUrl:
+                typeof event.destinationUrl === 'string' ? event.destinationUrl : null,
+              occurredAt: event.occurredAt
+            }
+          ]
+        : []
+    )
+  }
+
+  private async authenticatedRequest(
+    path: string,
+    init: { method: string; headers?: Record<string, string>; body?: string }
+  ): Promise<Record<string, unknown> | null> {
+    this.loadStoredSession()
+    if (!this.storedSession) return null
+    return this.requestJson(path, {
+      ...init,
+      headers: {
+        ...init.headers,
+        Authorization: `Bearer ${this.storedSession.token}`
+      }
+    })
   }
 
   private async requestJson(

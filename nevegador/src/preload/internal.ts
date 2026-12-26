@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
   BrowserHistoryAPI,
+  BrowserActivityEvent,
+  BrowserDevice,
   BrowserHomeAPI,
   BrowserHomeShortcut,
   HomePresentationSettings,
@@ -17,6 +19,17 @@ document.addEventListener('fullscreenchange', () => {
 
 const browserHistory: BrowserHistoryAPI = {
   getPage: (query) => ipcRenderer.invoke('history:get-page', query),
+  getTimeline: (deviceId) =>
+    ipcRenderer.invoke('history:get-timeline', deviceId) as Promise<{
+      deviceId: string
+      localDeviceId: string
+      events: BrowserActivityEvent[]
+      devices: BrowserDevice[]
+      interactionTrackingEnabled: boolean
+      syncError?: string
+    }>,
+  setInteractionTracking: (enabled) =>
+    ipcRenderer.invoke('history:set-interaction-tracking', enabled),
   deleteVisits: (ids) => ipcRenderer.invoke('history:delete-visits', ids),
   clear: () => ipcRenderer.invoke('history:clear'),
   open: (url, disposition) => ipcRenderer.invoke('history:open', url, disposition),

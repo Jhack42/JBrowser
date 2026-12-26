@@ -7,6 +7,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "auth_sessions")
@@ -17,6 +18,9 @@ public class AuthSession extends PanacheEntityBase {
 
     @Column(name = "user_id", nullable = false)
     public Long userId;
+
+    @Column(name = "device_id")
+    public UUID deviceId;
 
     @Column(name = "expires_at", nullable = false)
     public LocalDateTime expiresAt;

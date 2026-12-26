@@ -509,6 +509,32 @@ public class AuthService {
     }
 
     @Transactional
+    public void bindDeviceToSession(String token, Long userId, UUID deviceId) {
+        Optional<Map<String, Object>> verified = tokenService.verify(token);
+        if (verified.isEmpty()) {
+            return;
+        }
+        Map<String, Object> claims = verified.get();
+        if (!"access".equals(claims.get("typ")) || !(claims.get("sub") instanceof String subject)
+                || !(claims.get("jti") instanceof String jti)) {
+            return;
+        }
+        try {
+            if (Long.parseLong(subject) != userId) {
+                return;
+            }
+        } catch (NumberFormatException exception) {
+            return;
+        }
+        AuthSession session = entityManager.find(AuthSession.class, jti);
+        if (session != null && !session.revoked && !session.expiresAt.isBefore(LocalDateTime.now())
+                && userId.equals(session.userId)) {
+            session.deviceId = deviceId;
+            entityManager.merge(session);
+        }
+    }
+
+    @Transactional
     public void revoke(String token) {
         Optional<Map<String, Object>> verified = tokenService.verify(token);
         if (verified.isEmpty()) {

@@ -1,6 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Copy, ExternalLink, Globe2, MoreVertical, Search, Trash2 } from 'lucide-react'
-import type { BrowserHistoryVisit } from '../../../preload/types'
+import {
+  Activity,
+  ArrowRightLeft,
+  Copy,
+  ExternalLink,
+  Globe2,
+  MousePointer2,
+  MoreVertical,
+  Search,
+  Trash2
+} from 'lucide-react'
+import type {
+  BrowserActivityEvent,
+  BrowserDevice,
+  BrowserHistoryVisit
+} from '../../../preload/types'
 
 const pageSize = 100
 
@@ -12,6 +26,34 @@ interface VisitGroup {
 
 function localDayNumber(date: Date): number {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+}
+
+function getActivityLabel(event: BrowserActivityEvent): string {
+  switch (event.type) {
+    case 'session_started':
+      return 'Se inició el navegador'
+    case 'session_ended':
+      return 'Se cerró la ventana del navegador'
+    case 'window_focused':
+      return 'Ventana enfocada'
+    case 'window_blurred':
+      return 'Ventana en segundo plano'
+    case 'tab_opened':
+      return 'Se abrió una pestaña'
+    case 'tab_activated':
+      return 'Cambio a otra pestaña'
+    case 'tab_closed':
+      return 'Se cerró una pestaña'
+    case 'navigation':
+      return 'Navegación en la pestaña'
+    case 'page_reloaded':
+      return 'Se recargó la página'
+    case 'page_interaction':
+      if (event.interactionType === 'link_click') return 'Clic en un enlace'
+      if (event.interactionType === 'button_click') return 'Clic en un botón'
+      if (event.interactionType === 'media_play') return 'Interacción con un medio'
+      return 'Interacción en la página'
+  }
 }
 
 function HistoryFavicon({ visit }: { visit: BrowserHistoryVisit }): React.JSX.Element {
@@ -183,6 +225,13 @@ export default function BrowserHistoryPage(): React.JSX.Element {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [refreshVersion, setRefreshVersion] = useState(0)
+  const [viewMode, setViewMode] = useState<'list' | 'timeline'>('list')
+  const [timelineEvents, setTimelineEvents] = useState<BrowserActivityEvent[]>([])
+  const [devices, setDevices] = useState<BrowserDevice[]>([])
+  const [deviceId, setDeviceId] = useState('')
+  const [localDeviceId, setLocalDeviceId] = useState('')
+  const [syncError, setSyncError] = useState('')
+  const [interactionTrackingEnabled, setInteractionTrackingEnabled] = useState(false)
 
   const refresh = useCallback(() => {
     setOffset(0)
@@ -228,7 +277,35 @@ export default function BrowserHistoryPage(): React.JSX.Element {
     [refresh]
   )
 
+  useEffect(() => {
+    let cancelled = false
+    void window.browserHistory
+      .getTimeline(deviceId || undefined)
+      .then((result) => {
+        if (cancelled) return
+        setTimelineEvents(result.events)
+        setDevices(result.devices)
+        setLocalDeviceId(result.localDeviceId)
+        setSyncError(result.syncError ?? '')
+        setDeviceId((current) => current || result.deviceId)
+        setInteractionTrackingEnabled(result.interactionTrackingEnabled)
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) {
+          setError(cause instanceof Error ? cause.message : 'No se pudo cargar la línea de tiempo.')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [deviceId, refreshVersion])
+
   const groups = useMemo(() => groupVisits(visits, new Date()), [visits])
+  const orderedTimeline = useMemo(
+    () =>
+      [...timelineEvents].sort((a, b) => a.occurredAt - b.occurredAt || a.id.localeCompare(b.id)),
+    [timelineEvents]
+  )
 
   const setVisitSelected = (id: string, checked: boolean): void => {
     setSelectedIds((current) => {
@@ -315,6 +392,25 @@ export default function BrowserHistoryPage(): React.JSX.Element {
             {selectedIds.size ? `${selectedIds.size} seleccionadas` : `${visits.length} visitas`}
           </span>
           <div className="flex items-center gap-2 max-[640px]:flex-wrap">
+            <div className="inline-flex rounded-lg border border-[#393d47] bg-[#20232a] p-1">
+              <button
+                aria-pressed={viewMode === 'list'}
+                className={`rounded-md px-3 py-1.5 ${viewMode === 'list' ? 'bg-[#383c47] text-white' : 'text-[#b7bac4] hover:text-white'}`}
+                onClick={() => setViewMode('list')}
+                type="button"
+              >
+                Lista
+              </button>
+              <button
+                aria-pressed={viewMode === 'timeline'}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 ${viewMode === 'timeline' ? 'bg-[#383c47] text-white' : 'text-[#b7bac4] hover:text-white'}`}
+                onClick={() => setViewMode('timeline')}
+                type="button"
+              >
+                <Activity size={14} />
+                Línea de tiempo
+              </button>
+            </div>
             {selectedIds.size > 0 && (
               <button
                 className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-[#393d47] bg-[#20232a] px-3 text-xs text-[#e3e5eb] hover:bg-[#2b2e37]"
@@ -346,27 +442,139 @@ export default function BrowserHistoryPage(): React.JSX.Element {
             {notice}
           </p>
         )}
+        {syncError && viewMode === 'timeline' && (
+          <p className="mb-[14px] text-xs text-[#ffcf8a]" role="status">
+            El historial de este dispositivo sigue disponible localmente. {syncError}
+          </p>
+        )}
 
-        {groups.map((group) => (
-          <section aria-label={group.title} className="my-[25px] mb-[30px]" key={group.id}>
-            <h2 className="mb-2.5 ml-1 text-[15px] font-semibold text-[#e8eaf0]">{group.title}</h2>
-            <div className="overflow-visible rounded-xl border border-[#292c34] bg-[#191b21] divide-y divide-[#292c34]">
-              {group.visits.map((visit) => (
-                <HistoryVisitRow
-                  key={visit.id}
-                  onCopy={copyUrl}
-                  onDelete={(id) => void deleteVisits([id])}
-                  onOpen={openVisit}
-                  onSelect={setVisitSelected}
-                  selected={selectedIds.has(visit.id)}
-                  visit={visit}
+        {viewMode === 'list' &&
+          groups.map((group) => (
+            <section aria-label={group.title} className="my-[25px] mb-[30px]" key={group.id}>
+              <h2 className="mb-2.5 ml-1 text-[15px] font-semibold text-[#e8eaf0]">
+                {group.title}
+              </h2>
+              <div className="overflow-visible rounded-xl border border-[#292c34] bg-[#191b21] divide-y divide-[#292c34]">
+                {group.visits.map((visit) => (
+                  <HistoryVisitRow
+                    key={visit.id}
+                    onCopy={copyUrl}
+                    onDelete={(id) => void deleteVisits([id])}
+                    onOpen={openVisit}
+                    onSelect={setVisitSelected}
+                    selected={selectedIds.has(visit.id)}
+                    visit={visit}
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
+
+        {viewMode === 'timeline' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#292c34] bg-[#191b21] px-4 py-3">
+              <label className="flex items-center gap-2 text-xs text-[#d5d8e0]">
+                Dispositivo
+                <select
+                  aria-label="Filtrar línea de tiempo por dispositivo"
+                  className="rounded-md border border-[#393d47] bg-[#20232a] px-2 py-1.5 text-xs text-white"
+                  onChange={(event) => setDeviceId(event.currentTarget.value)}
+                  value={deviceId}
+                >
+                  {devices.map((device) => (
+                    <option key={device.id} value={device.id}>
+                      {device.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs text-[#d5d8e0]">
+                <input
+                  checked={interactionTrackingEnabled}
+                  className="h-4 w-4 accent-[#8ab4f8]"
+                  disabled={deviceId !== localDeviceId}
+                  onChange={(event) => {
+                    const enabled = event.currentTarget.checked
+                    setInteractionTrackingEnabled(enabled)
+                    void window.browserHistory
+                      .setInteractionTracking(enabled)
+                      .catch((cause: unknown) => {
+                        setInteractionTrackingEnabled(!enabled)
+                        setError(
+                          cause instanceof Error
+                            ? cause.message
+                            : 'No se pudo guardar la preferencia.'
+                        )
+                      })
+                  }}
+                  type="checkbox"
                 />
-              ))}
+                Registrar clics en enlaces, botones y medios
+              </label>
             </div>
-          </section>
-        ))}
+            <p className="text-[11px] leading-5 text-[#9297a4]">
+              Los clics son opcionales. No se guardan teclas, texto, contenido de formularios ni
+              texto de los controles.
+            </p>
+            {orderedTimeline.length === 0 ? (
+              <div className="flex min-h-[180px] flex-col items-center justify-center gap-3 text-sm text-[#a9adba]">
+                <Activity size={28} />
+                <p>No hay actividad registrada en este dispositivo.</p>
+              </div>
+            ) : (
+              <ol className="relative ml-3 border-l border-[#424754]">
+                {orderedTimeline.map((event) => (
+                  <li className="relative pb-5 pl-6" key={event.id}>
+                    <span className="absolute -left-[9px] top-1 grid h-[18px] w-[18px] place-items-center rounded-full border border-[#68758c] bg-[#20232a] text-[#a8c7fa]">
+                      {event.type === 'tab_activated' ? (
+                        <ArrowRightLeft size={11} />
+                      ) : event.type === 'page_interaction' ? (
+                        <MousePointer2 size={11} />
+                      ) : (
+                        <Activity size={11} />
+                      )}
+                    </span>
+                    <div className="rounded-lg border border-[#292c34] bg-[#191b21] px-3 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <strong className="text-xs font-medium text-[#e8eaf0]">
+                          {getActivityLabel(event)}
+                        </strong>
+                        <time
+                          className="text-[11px] tabular-nums text-[#9297a4]"
+                          dateTime={new Date(event.occurredAt).toISOString()}
+                        >
+                          {new Intl.DateTimeFormat(undefined, {
+                            hour: 'numeric',
+                            minute: '2-digit',
+                            second: '2-digit'
+                          }).format(event.occurredAt)}
+                        </time>
+                      </div>
+                      {event.title && (
+                        <p className="mt-1 truncate text-xs text-[#d5d8e0]">{event.title}</p>
+                      )}
+                      {event.url && (
+                        <p className="mt-1 truncate text-[11px] text-[#9297a4]">{event.url}</p>
+                      )}
+                      {event.destinationUrl && (
+                        <p className="mt-1 truncate text-[11px] text-[#a8c7fa]">
+                          Hacia: {event.destinationUrl}
+                        </p>
+                      )}
+                      {event.tabId && (
+                        <p className="mt-1 text-[10px] text-[#737987]">
+                          Pestaña {event.tabId.slice(0, 8)}
+                        </p>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        )}
 
-        {!loading && visits.length === 0 && (
+        {!loading && viewMode === 'list' && visits.length === 0 && (
           <div className="flex min-h-[220px] flex-col items-center justify-center gap-3 text-sm text-[#a9adba]">
             <Globe2 className="h-[30px] w-[30px]" size={30} />
             <p className="text-center">

@@ -30,6 +30,9 @@ import type {
   BrowserImportRequest,
   BrowserImportResult,
   BrowserHistoryItem,
+  BrowserActivityEvent,
+  BrowserActivityType,
+  BrowserDevice,
   BrowserHistoryQuery,
   BrowserHomeBackground,
   BrowserHomeShortcut,
@@ -77,7 +80,11 @@ import { BrowserHistoryStore } from './services/browser-history-store'
 import { HomePresentationStore } from './services/home-presentation-store'
 import { PersistentYoutubePlaybackManager } from './services/persistent-youtube-playback'
 import { AutoUpdaterService } from './services/auto-updater'
-import { ElectronAuthService } from './services/electron-auth'
+import {
+  ElectronAuthService,
+  type BrowserHistoryDeviceInfo,
+  type BrowserHistorySyncEvent
+} from './services/electron-auth'
 
 interface TabRecord {
   state: BrowserTab
@@ -89,6 +96,8 @@ interface TabRecord {
 interface WindowSession {
   window: BrowserWindow
   restoreId: string
+  historySessionId: string
+  historyWindowId: string
   tabs: Map<string, TabRecord>
   groups: TabGroup[]
   activeTabId: string
@@ -166,6 +175,8 @@ let browserHistoryStore: BrowserHistoryStore | undefined
 let homePresentationStore: HomePresentationStore | undefined
 let autoUpdaterService: AutoUpdaterService | undefined
 let electronAuthService: ElectronAuthService | undefined
+let browserHistorySyncError: string | undefined
+let browserHistorySyncTask: Promise<void> | undefined
 let queuedJBrowserCallback: string | null = null
 let jBrowserProtocolRegistered = false
 
@@ -196,6 +207,20 @@ function registerJBrowserProtocolClient(): void {
 }
 
 function broadcastElectronAuthUpdate(update: ElectronAuthUpdate): void {
+  if (update.user && electronAuthService && browserHistoryStore) {
+    void electronAuthService
+      .setHistoryInteractionTracking(
+        getHistoryDeviceInfo(browserHistoryStore.getInstallationId()),
+        browserHistoryStore.isInteractionTrackingEnabled()
+      )
+      .then(() => synchronizePendingHistory())
+      .catch((error: unknown) => {
+        browserHistorySyncError =
+          error instanceof Error ? error.message : 'No se pudo asociar el dispositivo al historial.'
+        console.error('No se pudo asociar este dispositivo al historial de la cuenta:', error)
+        broadcastHistoryUpdated()
+      })
+  }
   for (const browserSession of sessions.values()) {
     for (const tab of browserSession.tabs.values()) {
       const contents = tab.view?.webContents
@@ -960,8 +985,18 @@ function leavePlayerFullscreen(session: WindowSession, exitPage = true): void {
 }
 
 function setActiveTab(session: WindowSession, tabId: string): void {
+  const changed = session.activeTabId !== tabId
   if (session.activeTabId !== tabId) leavePlayerFullscreen(session)
   session.activeTabId = tabId
+  if (changed) {
+    const tab = session.tabs.get(tabId)
+    if (tab) {
+      recordHistoryActivity(session, 'tab_activated', tab, {
+        url: tab.state.url,
+        title: tab.state.title
+      })
+    }
+  }
 }
 
 function attachPlayerFullscreen(
@@ -1087,14 +1122,208 @@ function recordHistoryVisit(tab: TabRecord, url: string): void {
     tab.historyEntryIndex = undefined
     return
   }
+  const owner = [...sessions.values()].find((item) => item.tabs.get(tab.state.id) === tab)
   const id = getBrowserHistoryStore().addVisit({
     url,
     title: contents.getTitle() || url,
-    faviconUrl: contents.getURL() === url ? tab.state.faviconCandidates?.[0] : undefined
+    faviconUrl: contents.getURL() === url ? tab.state.faviconCandidates?.[0] : undefined,
+    tabId: tab.state.id,
+    sessionId: owner?.historySessionId
   })
   tab.historyVisitId = id
   tab.historyEntryIndex = contents.navigationHistory.getActiveIndex()
-  if (id) broadcastHistoryUpdated()
+  if (id) {
+    if (owner)
+      recordHistoryActivity(owner, 'navigation', tab, { url, title: contents.getTitle() || url })
+    broadcastHistoryUpdated()
+  }
+}
+
+function synchronizePendingHistory(): Promise<void> {
+  if (browserHistorySyncTask) return browserHistorySyncTask
+  const store = browserHistoryStore
+  const authService = electronAuthService
+  if (!store || !authService || !authService.getUser()) return Promise.resolve()
+  browserHistorySyncTask = (async () => {
+    const installationId = store.getInstallationId()
+    while (true) {
+      const pending = store.getPendingActivity(100)
+      if (!pending.length) break
+      const syncedIds: string[] = []
+      for (const event of pending) {
+        if (!event.windowId) {
+          console.error(`Se omitió el evento ${event.id}: falta el identificador de ventana local.`)
+          syncedIds.push(event.id)
+          continue
+        }
+        const syncEvent: BrowserHistorySyncEvent = {
+          device: getHistoryDeviceInfo(installationId),
+          sessionId: event.sessionId,
+          windowId: event.windowId,
+          tabId: event.tabId,
+          eventId: event.id,
+          eventType: event.type,
+          interactionType: event.interactionType,
+          targetType: event.targetType,
+          pageUrl: event.url,
+          pageTitle: event.title,
+          destinationUrl: event.destinationUrl,
+          occurredAt: new Date(event.occurredAt).toISOString(),
+          utcOffsetMinutes: -new Date(event.occurredAt).getTimezoneOffset()
+        }
+        const synced = await authService.recordHistoryEvent(syncEvent)
+        if (!synced) return
+        syncedIds.push(event.id)
+      }
+      store.markActivitySynced(syncedIds)
+      if (pending.length < 100) break
+    }
+    const hadError = browserHistorySyncError !== undefined
+    browserHistorySyncError = undefined
+    if (hadError) broadcastHistoryUpdated()
+  })().finally(() => {
+    browserHistorySyncTask = undefined
+  })
+  return browserHistorySyncTask
+}
+
+function getHistoryDeviceInfo(installationId: string): BrowserHistoryDeviceInfo {
+  const platform =
+    process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux'
+  return {
+    installationId,
+    deviceName: `JBrowser (${platform})`,
+    platform,
+    osVersion: process.getSystemVersion(),
+    appVersion: app.getVersion(),
+    locale: app.getLocale(),
+    timezoneId: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  }
+}
+
+function isBrowserActivityType(value: string): value is BrowserActivityType {
+  return [
+    'session_started',
+    'session_ended',
+    'window_focused',
+    'window_blurred',
+    'tab_opened',
+    'tab_activated',
+    'tab_closed',
+    'navigation',
+    'page_reloaded',
+    'page_interaction',
+    'download_started',
+    'download_completed'
+  ].includes(value)
+}
+
+function isBrowserInteractionType(
+  value: string | null
+): value is NonNullable<BrowserActivityEvent['interactionType']> {
+  return (
+    value === 'link_click' ||
+    value === 'button_click' ||
+    value === 'media_play' ||
+    value === 'media_pause' ||
+    value === 'scroll' ||
+    value === 'form_submit' ||
+    value === 'download' ||
+    value === 'other'
+  )
+}
+
+function isBrowserTargetType(
+  value: string | null
+): value is NonNullable<BrowserActivityEvent['targetType']> {
+  return (
+    value === 'link' ||
+    value === 'button' ||
+    value === 'media' ||
+    value === 'form' ||
+    value === 'page' ||
+    value === 'other'
+  )
+}
+
+const interactionMessagePrefix = `__JBROWSER_ACTIVITY__:${randomUUID()}:`
+
+function installPageInteractionTracking(contents: WebContents, enabled: boolean): void {
+  const script = enabled
+    ? `(() => {
+        if (window.__jBrowserHistoryTrackingHandler) return
+        const handler = (event) => {
+          const target = event.target instanceof Element
+            ? event.target.closest('a,button,[role="button"],video,audio')
+            : null
+          if (!target) return
+          const isLink = target instanceof HTMLAnchorElement
+          const isMedia = target instanceof HTMLMediaElement
+          const interactionType = isLink ? 'link_click' : isMedia ? 'media_play' : 'button_click'
+          const targetType = isLink ? 'link' : isMedia ? 'media' : 'button'
+          const destinationUrl = isLink ? target.href : ''
+          console.debug(${JSON.stringify(interactionMessagePrefix)} + JSON.stringify({
+            interactionType, targetType, destinationUrl
+          }))
+        }
+        window.__jBrowserHistoryTrackingHandler = handler
+        document.addEventListener('click', handler, true)
+      })()`
+    : `(() => {
+        const handler = window.__jBrowserHistoryTrackingHandler
+        if (handler) document.removeEventListener('click', handler, true)
+        delete window.__jBrowserHistoryTrackingHandler
+      })()`
+  void contents.executeJavaScript(script).catch((error: unknown) => {
+    console.error('No se pudo actualizar el registro consentido de interacciones:', error)
+  })
+}
+
+function recordHistoryActivity(
+  browserSession: WindowSession,
+  type: BrowserActivityType,
+  tab?: TabRecord,
+  details: {
+    interactionType?:
+      | 'link_click'
+      | 'button_click'
+      | 'media_play'
+      | 'media_pause'
+      | 'scroll'
+      | 'form_submit'
+      | 'other'
+    targetType?: 'link' | 'button' | 'media' | 'form' | 'page' | 'other'
+    url?: string
+    title?: string
+    destinationUrl?: string
+  } = {}
+): void {
+  if (!browserHistoryStore) return
+  try {
+    browserHistoryStore.recordActivity({
+      sessionId: browserSession.historySessionId,
+      windowId: browserSession.historyWindowId,
+      tabId: tab?.state.id ?? null,
+      type,
+      ...(details.url && isHttpUrl(details.url) ? { url: details.url } : {}),
+      ...(details.title ? { title: details.title } : {}),
+      ...(details.destinationUrl && isHttpUrl(details.destinationUrl)
+        ? { destinationUrl: details.destinationUrl }
+        : {}),
+      ...(details.interactionType ? { interactionType: details.interactionType } : {}),
+      ...(details.targetType ? { targetType: details.targetType } : {}),
+      ...(type === 'page_interaction' ? {} : { interactionType: null, targetType: null })
+    })
+    void synchronizePendingHistory().catch((error: unknown) => {
+      browserHistorySyncError =
+        error instanceof Error ? error.message : 'No se pudo sincronizar un evento del historial.'
+      console.error('No se pudo sincronizar el historial:', error)
+      broadcastHistoryUpdated()
+    })
+    broadcastHistoryUpdated()
+  } catch (error) {
+    console.error('No se pudo registrar la actividad del historial:', error)
+  }
 }
 
 function addTab(session: WindowSession, loadHomePage = true): BrowserTab {
@@ -1112,6 +1341,10 @@ function addTab(session: WindowSession, loadHomePage = true): BrowserTab {
     }
   }
   session.tabs.set(tab.state.id, tab)
+  recordHistoryActivity(session, 'tab_opened', tab, {
+    url: tab.state.url,
+    title: tab.state.title
+  })
   setActiveTab(session, tab.state.id)
   for (const item of session.tabs.values()) item.view?.setVisible(false)
   if (loadHomePage) {
@@ -1180,6 +1413,10 @@ function moveTabRecord(
 async function closeTabRecord(session: WindowSession, tabId: string): Promise<void> {
   const tab = session.tabs.get(tabId)
   if (!tab) return
+  recordHistoryActivity(session, 'tab_closed', tab, {
+    url: tab.state.url,
+    title: tab.state.title
+  })
   if (session.playerFullscreenTabId === tabId) leavePlayerFullscreen(session, false)
   if (tab.view) {
     session.window.contentView.removeChildView(tab.view)
@@ -1892,6 +2129,44 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
       }
     }, 350)
   })
+  contents.on('did-finish-load', () => {
+    if (
+      !isCurrentView() ||
+      !isHttpUrl(contents.getURL()) ||
+      !browserHistoryStore?.isInteractionTrackingEnabled()
+    ) {
+      return
+    }
+    installPageInteractionTracking(contents, true)
+  })
+  contents.on('console-message', (_event, _level, message) => {
+    if (!message.startsWith(interactionMessagePrefix)) return
+    if (!browserHistoryStore?.isInteractionTrackingEnabled()) return
+    let payload: unknown
+    try {
+      payload = JSON.parse(message.slice(interactionMessagePrefix.length))
+    } catch {
+      return
+    }
+    if (!payload || typeof payload !== 'object') return
+    const detail = payload as Record<string, unknown>
+    const allowedTypes = ['link_click', 'button_click', 'media_play'] as const
+    const interactionType = allowedTypes.find((value) => value === detail.interactionType)
+    const allowedTargets = ['link', 'button', 'media'] as const
+    const targetType = allowedTargets.find((value) => value === detail.targetType)
+    if (!interactionType || !targetType) return
+    const destinationUrl =
+      typeof detail.destinationUrl === 'string' && isHttpUrl(detail.destinationUrl)
+        ? detail.destinationUrl
+        : undefined
+    recordHistoryActivity(getOwner(), 'page_interaction', tab, {
+      interactionType,
+      targetType,
+      url: isHttpUrl(contents.getURL()) ? contents.getURL() : undefined,
+      title: contents.getTitle(),
+      destinationUrl
+    })
+  })
   contents.on('did-navigate', (_event, url) => {
     if (isCurrentView()) {
       const owner = getOwner()
@@ -1914,6 +2189,10 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
           url,
           contents.getTitle() || tab.state.title
         )
+        recordHistoryActivity(getOwner(), 'navigation', tab, {
+          url,
+          title: contents.getTitle() || tab.state.title
+        })
         broadcastHistoryUpdated()
       } else {
         recordHistoryVisit(tab, url)
@@ -2335,6 +2614,8 @@ function createWindow(
   const session: WindowSession = {
     window,
     restoreId: restoredWindow?.id ?? randomUUID(),
+    historySessionId: randomUUID(),
+    historyWindowId: randomUUID(),
     tabs: new Map(
       (restoredWindow?.tabs ?? restoredState?.tabs ?? []).map((state) => [
         state.id,
@@ -2358,8 +2639,25 @@ function createWindow(
     sharedWallpaperPlayback: null,
     persistentYoutubePlayer: new PersistentYoutubePlaybackManager()
   }
+  const hadRestoredTabs = session.tabs.size > 0
   sessions.set(windowId, session)
+  recordHistoryActivity(session, 'session_started')
   if (!session.tabs.size && createInitialTab) addTab(session)
+  else if (hadRestoredTabs) {
+    for (const tab of session.tabs.values()) {
+      recordHistoryActivity(session, 'tab_opened', tab, {
+        url: tab.state.url,
+        title: tab.state.title
+      })
+    }
+    const activeTab = session.tabs.get(session.activeTabId)
+    if (activeTab) {
+      recordHistoryActivity(session, 'tab_activated', activeTab, {
+        url: activeTab.state.url,
+        title: activeTab.state.title
+      })
+    }
+  }
   for (const tab of session.tabs.values()) {
     if (!tab.view && (!tab.state.url || isHomeUrl(tab.state.url))) {
       if (!tab.state.url) {
@@ -2401,6 +2699,7 @@ function createWindow(
   window.on('maximize', sendWindowState)
   window.on('unmaximize', sendWindowState)
   window.on('closed', () => {
+    recordHistoryActivity(session, 'session_ended')
     persistSession(session)
     sessions.delete(windowId)
     disposePersistentYoutubeView(session)
@@ -2543,6 +2842,97 @@ ipcMain.handle('history:get-page', (event, query: BrowserHistoryQuery) => {
     throw new Error('La búsqueda del historial no es válida.')
   }
   return getBrowserHistoryStore().getPage(query.query, query.offset, query.limit)
+})
+
+ipcMain.handle('history:get-timeline', async (event, deviceId?: string) => {
+  getHistoryOwner(event.sender)
+  if (deviceId !== undefined && (typeof deviceId !== 'string' || deviceId.length > 64)) {
+    throw new Error('El dispositivo del historial no es válido.')
+  }
+  const store = getBrowserHistoryStore()
+  const local = store.getTimeline()
+  const localDevice: BrowserDevice = {
+    id: local.deviceId,
+    name: 'Este dispositivo',
+    lastSeenAt: Date.now()
+  }
+  const result: {
+    deviceId: string
+    localDeviceId: string
+    events: BrowserActivityEvent[]
+    devices: BrowserDevice[]
+    interactionTrackingEnabled: boolean
+    syncError?: string
+  } = {
+    deviceId: deviceId ?? local.deviceId,
+    localDeviceId: local.deviceId,
+    events: local.events,
+    devices: [localDevice],
+    interactionTrackingEnabled: local.interactionTrackingEnabled
+  }
+  if (browserHistorySyncError) result.syncError = browserHistorySyncError
+  if (!electronAuthService) return result
+  try {
+    const remoteDevices = await electronAuthService.getHistoryDevices()
+    if (!remoteDevices?.length) return result
+    result.devices = remoteDevices.map((device) => ({
+      id: device.id,
+      name: device.name,
+      lastSeenAt: Date.parse(device.lastSeenAt) || 0
+    }))
+    const selectedDeviceId = deviceId ?? local.deviceId
+    result.events = selectedDeviceId === local.deviceId ? local.events : []
+    const remoteEvents = await electronAuthService.getHistoryTimeline(selectedDeviceId)
+    if (remoteEvents) {
+      const currentDeviceSelected = selectedDeviceId === local.deviceId
+      const merged = new Map<string, BrowserActivityEvent>()
+      if (currentDeviceSelected) {
+        for (const localEvent of local.events) merged.set(localEvent.id, localEvent)
+      }
+      for (const remoteEvent of remoteEvents) {
+        const type = remoteEvent.type as BrowserActivityType
+        if (!isBrowserActivityType(type)) continue
+        merged.set(remoteEvent.id, {
+          ...remoteEvent,
+          type,
+          interactionType: isBrowserInteractionType(remoteEvent.interactionType)
+            ? remoteEvent.interactionType
+            : null,
+          targetType: isBrowserTargetType(remoteEvent.targetType) ? remoteEvent.targetType : null,
+          occurredAt: Date.parse(remoteEvent.occurredAt)
+        })
+      }
+      result.events = [...merged.values()].sort((a, b) => b.occurredAt - a.occurredAt)
+    }
+  } catch (error) {
+    result.syncError =
+      error instanceof Error ? error.message : 'No se pudo sincronizar el historial de la cuenta.'
+  }
+  return result
+})
+
+ipcMain.handle('history:set-interaction-tracking', async (event, enabled: boolean) => {
+  getHistoryOwner(event.sender)
+  if (typeof enabled !== 'boolean') {
+    throw new Error('La preferencia de registro de interacciones no es válida.')
+  }
+  const store = getBrowserHistoryStore()
+  if (electronAuthService) {
+    await electronAuthService.setHistoryInteractionTracking(
+      getHistoryDeviceInfo(store.getInstallationId()),
+      enabled
+    )
+  }
+  store.setInteractionTrackingEnabled(enabled)
+  for (const browserSession of sessions.values()) {
+    for (const tab of browserSession.tabs.values()) {
+      const contents = tab.view?.webContents
+      if (contents && !contents.isDestroyed() && isHttpUrl(contents.getURL())) {
+        installPageInteractionTracking(contents, enabled)
+      }
+    }
+  }
+  broadcastHistoryUpdated()
 })
 
 ipcMain.handle('history:delete-visits', (event, ids: string[]) => {
@@ -2956,6 +3346,10 @@ ipcMain.handle('browser:duplicate-tab', (event, tabId: string) => {
     }
   }
   session.tabs.set(duplicate.state.id, duplicate)
+  recordHistoryActivity(session, 'tab_opened', duplicate, {
+    url: duplicate.state.url,
+    title: duplicate.state.title
+  })
   setActiveTab(session, duplicate.state.id)
   if (duplicate.state.groupId) {
     moveTabRecord(session, duplicate.state.id, duplicate.state.groupId)
@@ -3796,6 +4190,27 @@ app.whenReady().then(async () => {
   browserHistoryStore = new BrowserHistoryStore(
     join(app.getPath('userData'), 'browser-history.sqlite')
   )
+  try {
+    if (electronAuthService.getUser()) {
+      void electronAuthService
+        .setHistoryInteractionTracking(
+          getHistoryDeviceInfo(browserHistoryStore.getInstallationId()),
+          browserHistoryStore.isInteractionTrackingEnabled()
+        )
+        .then(() => synchronizePendingHistory())
+        .catch((error: unknown) => {
+          browserHistorySyncError =
+            error instanceof Error
+              ? error.message
+              : 'No se pudo asociar el dispositivo al historial.'
+          console.error('No se pudo asociar el dispositivo al historial:', error)
+        })
+    }
+  } catch (error) {
+    browserHistorySyncError =
+      error instanceof Error ? error.message : 'No se pudo leer la sesión guardada.'
+    console.error('No se pudo leer la sesión para sincronizar el historial:', error)
+  }
   homePresentationStore = new HomePresentationStore(app.getPath('userData'))
   registerInternalProtocol()
   registerYouTubeReferrer()

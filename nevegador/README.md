@@ -9,8 +9,9 @@ este proyecto funciona con pnpm
 The backend is published at `https://jbrowser.jakdev.com`; production API
 requests use that HTTPS origin, while the backend service listens internally on
 port `9013`. The renderer Content Security Policy permits connections to this
-origin. The Electron application does not yet implement account or
-authentication API calls.
+origin. Electron account history is associated with a random per-install
+device ID and synced when an authenticated session is available. Offline events
+remain in the local profile and are retried after reconnecting.
 
 The browser logo source is [`doc/Logo.png`](doc/Logo.png). The Electron window
 and platform installers use generated copies in `resources/icon.png`,
@@ -27,7 +28,11 @@ las páginas web no se cargan en un `iframe`.
 La barra de direcciones acepta sitios web HTTP/HTTPS y las páginas internas
 `navegador://history` y `navegador://home`, y envía el texto restante al motor
 de búsqueda predeterminado. El historial y la página principal usan entradas
-HTML y React independientes, servidas en una `WebContentsView` aislada. La
+HTML y React independientes, servidas en una `WebContentsView` aislada. El
+historial local conserva visitas y eventos de pestañas en SQLite; su vista de
+línea de tiempo permite revisar navegación y cambios de pestaña por dispositivo.
+La captura de clics en enlaces, botones y medios es opcional por dispositivo;
+no se guardan teclas, texto de formularios ni contenido de página. La
 página principal separa componentes, hook, servicio y estilos bajo
 `src/renderer/src/pages/home`; su preload interno expone solo navegación y
 accesos directos tipados, sin APIs de Node.js. Los marcadores se guardan en el

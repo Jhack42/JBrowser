@@ -1,6 +1,10 @@
-import { Globe2, SlidersHorizontal } from 'lucide-react'
+import { Globe2, LogIn, LogOut, SlidersHorizontal, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { BrowserSearchSettings, HomeTabPlaybackActivity } from '../../../../preload/types'
+import type {
+  BrowserSearchSettings,
+  ElectronAuthUser,
+  HomeTabPlaybackActivity
+} from '../../../../preload/types'
 import BackgroundLayer from './backgrounds/BackgroundLayer'
 import HomeClock from './components/HomeClock'
 import HomeCustomizationPanel from './components/HomeCustomizationPanel'
@@ -15,14 +19,27 @@ import { useHomePresentations } from './hooks/useHomePresentations'
 import { useHomePage } from './hooks/useHomePage'
 import { useHomeWidgets } from './hooks/useHomeWidgets'
 import HomeWidgetHost from './widgets/HomeWidgetHost'
+import HomeLoginDialog from './components/HomeLoginDialog'
 import { navigate } from './services/home-service'
 import { BUILTIN_SEARCH_ENGINES, DEFAULT_SEARCH_ENGINE_ID } from '../../../../shared/search-engines'
 import './styles/home.css'
 
 function HomePage(): React.JSX.Element {
   const [customizationOpen, setCustomizationOpen] = useState(false)
+  const [loginOpen, setLoginOpen] = useState(false)
+  const [authUser, setAuthUser] = useState<ElectronAuthUser | null>(null)
+  const [authLoading, setAuthLoading] = useState(true)
   const youtubeAudioControl = useRef<((muted: boolean, volume: number) => void) | null>(null)
   const { bookmarks, error, setError } = useHomePage()
+  const closeLogin = useCallback((): void => setLoginOpen(false), [])
+  const handleSignedIn = useCallback((user: ElectronAuthUser): void => setAuthUser(user), [])
+  const signOut = useCallback((): void => {
+    void window.browserHome
+      .signOut()
+      .catch((cause: unknown) =>
+        setError(cause instanceof Error ? cause.message : 'No se pudo cerrar la sesión.')
+      )
+  }, [setError])
   const [searchSettings, setSearchSettings] = useState<BrowserSearchSettings>(() => ({
     searchEngines: BUILTIN_SEARCH_ENGINES.map((engine) => ({
       ...engine,
@@ -98,6 +115,31 @@ function HomePage(): React.JSX.Element {
         setError(cause instanceof Error ? cause.message : 'No se pudo cargar el motor de búsqueda.')
       })
     return unsubscribe
+  }, [setError])
+  useEffect(() => {
+    let active = true
+    const unsubscribe = window.browserHome.onAuthChanged(({ user }) => {
+      if (active) setAuthUser(user)
+    })
+    void window.browserHome
+      .getAuthUser()
+      .then((user) => {
+        if (active) setAuthUser(user)
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setError(
+            cause instanceof Error ? cause.message : 'No se pudo cargar la sesión de JBrowser.'
+          )
+        }
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false)
+      })
+    return () => {
+      active = false
+      unsubscribe()
+    }
   }, [setError])
   const applyYoutubeAudioSettings = useCallback((muted: boolean, volume: number): void => {
     youtubeAudioControl.current?.(muted, volume)
@@ -207,21 +249,55 @@ function HomePage(): React.JSX.Element {
             <Globe2 size={20} strokeWidth={1.7} />
           </span>
           <span>Navegador</span>
-          <span className="mt-[3px] -ml-[7px] self-start text-[7px] font-bold tracking-[1px] text-[#bccaf2]/70">STUDIO</span>
+          <span className="mt-[3px] -ml-[7px] self-start text-[7px] font-bold tracking-[1px] text-[#bccaf2]/70">
+            STUDIO
+          </span>
         </div>
-        <button
-          aria-expanded={customizationOpen}
-          className="inline-flex h-[39px] items-center gap-2 rounded-full border border-white/20 bg-[#131927]/55 px-3.5 text-xs text-white/90 backdrop-blur-xl transition hover:-translate-y-px hover:border-[#cfdcff]/40 hover:bg-[#1e273c]/70"
-          onClick={() => setCustomizationOpen(true)}
-          type="button"
-        >
-          <SlidersHorizontal size={16} />
-          Personalizar
-        </button>
+        <div className="flex items-center gap-2">
+          {authLoading ? (
+            <span
+              aria-label="Cargando sesión"
+              className="h-[39px] w-[120px] animate-pulse rounded-full border border-white/10 bg-white/[0.04]"
+              role="status"
+            />
+          ) : authUser ? (
+            <button
+              aria-label={`Cerrar sesión de ${authUser.correo}`}
+              className="inline-flex h-[39px] max-w-[190px] items-center gap-2 rounded-full border border-white/20 bg-[#131927]/55 px-3 text-xs text-white/90 backdrop-blur-xl transition hover:-translate-y-px hover:border-[#cfdcff]/40 hover:bg-[#1e273c]/70"
+              onClick={signOut}
+              title={`Cerrar sesión de ${authUser.correo}`}
+              type="button"
+            >
+              <UserRound className="shrink-0 text-[#c3b3ff]" size={15} />
+              <span className="max-w-[125px] truncate">{authUser.nombreUsuario}</span>
+              <LogOut className="shrink-0 text-white/50" size={14} />
+            </button>
+          ) : (
+            <button
+              className="inline-flex h-[39px] items-center gap-2 rounded-full border border-[#ad9aff]/40 bg-[#5140a5]/35 px-3.5 text-xs font-medium text-white/95 backdrop-blur-xl transition hover:-translate-y-px hover:border-[#cfc2ff]/70 hover:bg-[#6450bd]/50"
+              onClick={() => setLoginOpen(true)}
+              type="button"
+            >
+              <LogIn size={15} />
+              Iniciar sesión
+            </button>
+          )}
+          <button
+            aria-expanded={customizationOpen}
+            className="inline-flex h-[39px] items-center gap-2 rounded-full border border-white/20 bg-[#131927]/55 px-3.5 text-xs text-white/90 backdrop-blur-xl transition hover:-translate-y-px hover:border-[#cfdcff]/40 hover:bg-[#1e273c]/70"
+            onClick={() => setCustomizationOpen(true)}
+            type="button"
+          >
+            <SlidersHorizontal size={16} />
+            Personalizar
+          </button>
+        </div>
       </header>
       <section className="relative z-[1] flex w-full max-w-[700px] flex-1 flex-col items-center justify-center px-0 py-6 text-center">
         <HomeClock />
-        <p className="mt-[22px] mb-6 text-[14px] font-normal text-[#ecf0fa]/80">Un espacio para explorar.</p>
+        <p className="mt-[22px] mb-6 text-[14px] font-normal text-[#ecf0fa]/80">
+          Un espacio para explorar.
+        </p>
         <HomeSearch
           onSearch={open}
           onSelectEngine={selectSearchEngine}
@@ -298,6 +374,7 @@ function HomePage(): React.JSX.Element {
           selection={background.selection}
         />
       )}
+      {loginOpen && <HomeLoginDialog onClose={closeLogin} onSignedIn={handleSignedIn} />}
     </main>
   )
 }

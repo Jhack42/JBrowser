@@ -40,6 +40,9 @@ import type {
   BrowserTab,
   BrowserUpdateState,
   AutoplayMode,
+  ElectronRegistrationResult,
+  ElectronAuthUpdate,
+  ElectronAuthUser,
   SiteCertificateError,
   SiteCookieInfo,
   SiteInfo,
@@ -74,6 +77,7 @@ import { BrowserHistoryStore } from './services/browser-history-store'
 import { HomePresentationStore } from './services/home-presentation-store'
 import { PersistentYoutubePlaybackManager } from './services/persistent-youtube-playback'
 import { AutoUpdaterService } from './services/auto-updater'
+import { ElectronAuthService } from './services/electron-auth'
 
 interface TabRecord {
   state: BrowserTab
@@ -161,6 +165,9 @@ let adBlockerManager: AdBlockerManager | undefined
 let browserHistoryStore: BrowserHistoryStore | undefined
 let homePresentationStore: HomePresentationStore | undefined
 let autoUpdaterService: AutoUpdaterService | undefined
+let electronAuthService: ElectronAuthService | undefined
+let queuedJBrowserCallback: string | null = null
+let jBrowserProtocolRegistered = false
 
 const portableExecutableDirectory = process.env['PORTABLE_EXECUTABLE_DIR']
 if (app.isPackaged && portableExecutableDirectory) {
@@ -169,6 +176,75 @@ if (app.isPackaged && portableExecutableDirectory) {
   app.setPath('userData', portableDataDirectory)
   app.setPath('sessionData', portableDataDirectory)
 }
+
+const hasSingleInstanceLock = app.requestSingleInstanceLock()
+if (!hasSingleInstanceLock) app.quit()
+
+function registerJBrowserProtocolClient(): void {
+  let registered: boolean
+  if (process.defaultApp && process.argv[1]) {
+    registered = app.setAsDefaultProtocolClient('jbrowser', process.execPath, [
+      resolve(process.argv[1])
+    ])
+  } else {
+    registered = app.setAsDefaultProtocolClient('jbrowser')
+  }
+  jBrowserProtocolRegistered = registered
+  if (!registered) {
+    console.error('No se pudo registrar el protocolo jbrowser para el retorno de autenticación.')
+  }
+}
+
+function broadcastElectronAuthUpdate(update: ElectronAuthUpdate): void {
+  for (const browserSession of sessions.values()) {
+    for (const tab of browserSession.tabs.values()) {
+      const contents = tab.view?.webContents
+      if (contents && !contents.isDestroyed() && isHomeUrl(contents.getURL())) {
+        contents.send('home:auth:changed', update)
+      }
+    }
+  }
+}
+
+function handleJBrowserCallback(callbackUrl: string): void {
+  if (!callbackUrl.startsWith('jbrowser:')) return
+  if (!electronAuthService) {
+    queuedJBrowserCallback = callbackUrl
+    return
+  }
+  void electronAuthService
+    .completeGoogleSignIn(callbackUrl)
+    .then(broadcastElectronAuthUpdate)
+    .catch((cause: unknown) => {
+      const message = cause instanceof Error ? cause.message : 'No se pudo completar el acceso.'
+      let user: ElectronAuthUser | null = null
+      try {
+        user = electronAuthService?.getUser() ?? null
+      } catch (readError) {
+        const readMessage =
+          readError instanceof Error ? readError.message : 'No se pudo leer la sesión guardada.'
+        broadcastElectronAuthUpdate({ user, error: `${message} ${readMessage}` })
+        return
+      }
+      broadcastElectronAuthUpdate({ user, error: message })
+    })
+}
+
+app.on('open-url', (event, callbackUrl) => {
+  event.preventDefault()
+  handleJBrowserCallback(callbackUrl)
+})
+
+app.on('second-instance', (_event, commandLine) => {
+  const callbackUrl = commandLine.find((argument) => argument.startsWith('jbrowser:'))
+  if (callbackUrl) handleJBrowserCallback(callbackUrl)
+  const window = BrowserWindow.getAllWindows()[0]
+  if (window) {
+    if (window.isMinimized()) window.restore()
+    window.show()
+    window.focus()
+  }
+})
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -3167,6 +3243,86 @@ ipcMain.handle('home:navigate', async (event, input: string): Promise<void> => {
   await navigate(owner, tab.state.id, input)
 })
 
+ipcMain.handle('home:auth:get-user', (event): ElectronAuthUser | null => {
+  getHomeOwner(event.sender)
+  if (!electronAuthService) throw new Error('El servicio de autenticación no está disponible.')
+  return electronAuthService.getUser()
+})
+
+ipcMain.handle(
+  'home:auth:sign-in',
+  async (event, email: unknown, password: unknown): Promise<ElectronAuthUser> => {
+    getHomeOwner(event.sender)
+    if (
+      !electronAuthService ||
+      typeof email !== 'string' ||
+      email.length > 320 ||
+      typeof password !== 'string' ||
+      password.length > 1024
+    ) {
+      throw new Error('Los datos de acceso no son válidos.')
+    }
+    const user = await electronAuthService.signIn(email, password)
+    broadcastElectronAuthUpdate({ user })
+    return user
+  }
+)
+
+ipcMain.handle(
+  'home:auth:register',
+  async (
+    event,
+    username: unknown,
+    email: unknown,
+    password: unknown,
+    terms: unknown
+  ): Promise<ElectronRegistrationResult> => {
+    getHomeOwner(event.sender)
+    if (
+      !electronAuthService ||
+      typeof username !== 'string' ||
+      username.length > 50 ||
+      typeof email !== 'string' ||
+      email.length > 320 ||
+      typeof password !== 'string' ||
+      password.length > 100 ||
+      typeof terms !== 'boolean'
+    ) {
+      throw new Error('Los datos de registro no son válidos.')
+    }
+    return electronAuthService.register(username, email, password, terms)
+  }
+)
+
+ipcMain.handle('home:auth:resend-verification', async (event, email: unknown): Promise<string> => {
+  getHomeOwner(event.sender)
+  if (!electronAuthService || typeof email !== 'string' || email.length > 320) {
+    throw new Error('El correo electrónico no es válido.')
+  }
+  return electronAuthService.resendVerification(email)
+})
+
+ipcMain.handle('home:auth:google', async (event): Promise<void> => {
+  getHomeOwner(event.sender)
+  if (!electronAuthService) throw new Error('El servicio de autenticación no está disponible.')
+  if (!jBrowserProtocolRegistered) {
+    throw new Error(
+      'No se pudo registrar el retorno de JBrowser. Reinicia la aplicación e inténtalo de nuevo.'
+    )
+  }
+  await electronAuthService.beginGoogleSignIn()
+})
+
+ipcMain.handle('home:auth:sign-out', async (event): Promise<void> => {
+  getHomeOwner(event.sender)
+  if (!electronAuthService) throw new Error('El servicio de autenticación no está disponible.')
+  try {
+    await electronAuthService.signOut()
+  } finally {
+    broadcastElectronAuthUpdate({ user: electronAuthService.getUser() })
+  }
+})
+
 ipcMain.handle('home:get-search-settings', (event): BrowserSearchSettings => {
   const { owner } = getHomeOwner(event.sender)
   return getSearchSettings(owner.searchEngines, owner.defaultSearchEngineId)
@@ -3606,7 +3762,14 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 app.whenReady().then(async () => {
+  if (!hasSingleInstanceLock) return
   electronApp.setAppUserModelId('com.navegador.desktop')
+  registerJBrowserProtocolClient()
+  electronAuthService = new ElectronAuthService()
+  const startupCallback = process.argv.find((argument) => argument.startsWith('jbrowser:'))
+  const initialCallback = queuedJBrowserCallback ?? startupCallback
+  queuedJBrowserCallback = null
+  if (initialCallback) handleJBrowserCallback(initialCallback)
   restoreSitePermissions()
   registerSitePermissionHandlers()
   registerSiteCertificateListener()

@@ -159,10 +159,42 @@ export interface BrowserHomeShortcut {
   url: string
 }
 
+export interface ElectronAuthUser {
+  id: number
+  nombreUsuario: string
+  correo: string
+  nombre: string | null
+  apellido: string | null
+  correoVerificado: boolean
+  roles: string[]
+}
+
+export interface ElectronAuthUpdate {
+  user: ElectronAuthUser | null
+  error?: string
+}
+
+export interface ElectronRegistrationResult {
+  message: string
+  emailSent: boolean
+}
+
 export type BrowserHomeBackground = 'blue' | 'violet' | 'green'
 
 export interface BrowserHomeAPI {
   navigate: (input: string) => Promise<void>
+  getAuthUser: () => Promise<ElectronAuthUser | null>
+  signIn: (email: string, password: string) => Promise<ElectronAuthUser>
+  register: (
+    username: string,
+    email: string,
+    password: string,
+    terms: boolean
+  ) => Promise<ElectronRegistrationResult>
+  resendVerification: (email: string) => Promise<string>
+  beginGoogleSignIn: () => Promise<void>
+  signOut: () => Promise<void>
+  onAuthChanged: (callback: (update: ElectronAuthUpdate) => void) => () => void
   getSearchSettings: () => Promise<BrowserSearchSettings>
   setDefaultSearchEngine: (engineId: string) => Promise<BrowserSearchSettings>
   onSearchSettingsUpdated: (callback: (settings: BrowserSearchSettings) => void) => () => void

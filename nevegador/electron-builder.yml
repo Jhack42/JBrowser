@@ -15,6 +15,10 @@ files:
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
 asarUnpack:
   - resources/**
+protocols:
+  - name: JBrowser Authentication
+    schemes:
+      - jbrowser
 win:
   executableName: navegador
   icon: build/icon.ico

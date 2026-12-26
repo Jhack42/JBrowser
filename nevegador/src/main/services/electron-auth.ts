@@ -1,0 +1,348 @@
+import { app, net, safeStorage, shell } from 'electron'
+import { createHash, randomBytes, randomUUID } from 'crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import type {
+  ElectronAuthUpdate,
+  ElectronAuthUser,
+  ElectronRegistrationResult
+} from '../../preload/types'
+
+const AUTH_API_ORIGIN = 'https://jbrowser.jakdev.com'
+const GOOGLE_AUTH_ORIGIN = 'https://accounts.google.com'
+const AUTH_SESSION_FILENAME = 'jbrowser-auth.enc'
+const OAUTH_CODE_TTL_MS = 10 * 60 * 1000
+
+interface StoredSession {
+  token: string
+  user: ElectronAuthUser
+}
+
+interface PendingGoogleLogin {
+  verifier: string
+  expiresAt: number
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseUser(value: unknown): ElectronAuthUser {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'number' ||
+    typeof value.nombreUsuario !== 'string' ||
+    typeof value.correo !== 'string' ||
+    !Array.isArray(value.roles) ||
+    !value.roles.every((role) => typeof role === 'string')
+  ) {
+    throw new Error('El servidor devolvió un perfil de usuario inválido.')
+  }
+  return {
+    id: value.id,
+    nombreUsuario: value.nombreUsuario,
+    correo: value.correo,
+    nombre: typeof value.nombre === 'string' ? value.nombre : null,
+    apellido: typeof value.apellido === 'string' ? value.apellido : null,
+    correoVerificado: value.correoVerificado === true,
+    roles: value.roles
+  }
+}
+
+function requiredString(value: unknown, name: string): string {
+  if (typeof value !== 'string' || !value) {
+    throw new Error(`El servidor no devolvió ${name}.`)
+  }
+  return value
+}
+
+export class ElectronAuthService {
+  private readonly sessionPath = join(app.getPath('userData'), AUTH_SESSION_FILENAME)
+  private sessionLoaded = false
+  private storedSession: StoredSession | null = null
+  private pendingGoogleLogin: PendingGoogleLogin | null = null
+
+  getUser(): ElectronAuthUser | null {
+    this.loadStoredSession()
+    return this.storedSession ? { ...this.storedSession.user } : null
+  }
+
+  async signIn(email: string, password: string): Promise<ElectronAuthUser> {
+    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
+      throw new Error('Escribe tu correo y contraseña.')
+    }
+    const response = await this.requestJson('/api/electron/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim(), password })
+    })
+    const session = {
+      token: requiredString(response.token, 'el token de sesión'),
+      user: parseUser(response.user)
+    }
+    await this.storeSessionOrRevoke(session)
+    return { ...session.user }
+  }
+
+  async register(
+    username: string,
+    email: string,
+    password: string,
+    terms: boolean
+  ): Promise<ElectronRegistrationResult> {
+    const normalizedUsername = typeof username === 'string' ? username.trim() : ''
+    const normalizedEmail = typeof email === 'string' ? email.trim() : ''
+    if (!/^[a-zA-Z0-9_]{3,50}$/.test(normalizedUsername)) {
+      throw new Error('El nombre debe tener entre 3 y 50 letras, números o guiones bajos.')
+    }
+    if (!normalizedEmail || normalizedEmail.length > 320) {
+      throw new Error('Escribe un correo electrónico válido.')
+    }
+    if (typeof password !== 'string' || password.length < 6 || password.length > 100) {
+      throw new Error('La contraseña debe tener entre 6 y 100 caracteres.')
+    }
+    if (terms !== true) {
+      throw new Error('Debes aceptar los términos y condiciones.')
+    }
+    const response = await this.requestJson('/api/electron/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: normalizedUsername,
+        email: normalizedEmail,
+        password,
+        terms
+      })
+    })
+    if (typeof response.emailSent !== 'boolean') {
+      throw new Error('El servidor no confirmó el estado del correo de verificación.')
+    }
+    return {
+      message: requiredString(response.message, 'el resultado del registro'),
+      emailSent: response.emailSent
+    }
+  }
+
+  async resendVerification(email: string): Promise<string> {
+    if (typeof email !== 'string' || !email.trim() || email.length > 320) {
+      throw new Error('Escribe el correo con el que creaste tu cuenta.')
+    }
+    const response = await this.requestJson('/api/electron/auth/resend-verification', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim() })
+    })
+    return requiredString(response.message, 'la confirmación del reenvío')
+  }
+
+  async beginGoogleSignIn(): Promise<void> {
+    const verifier = randomBytes(32).toString('base64url')
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const redirect = new URL('/api/electron/auth/google/redirect', AUTH_API_ORIGIN)
+    redirect.searchParams.set('code_challenge', challenge)
+    const response = await this.requestJson(redirect.toString(), { method: 'GET' })
+    const authUrl = requiredString(response.redirect_url, 'la dirección de Google')
+    const parsedAuthUrl = new URL(authUrl)
+    if (
+      parsedAuthUrl.protocol !== 'https:' ||
+      parsedAuthUrl.origin !== GOOGLE_AUTH_ORIGIN ||
+      parsedAuthUrl.pathname !== '/o/oauth2/v2/auth'
+    ) {
+      throw new Error('El servidor devolvió una dirección de inicio de sesión insegura.')
+    }
+
+    this.pendingGoogleLogin = { verifier, expiresAt: Date.now() + OAUTH_CODE_TTL_MS }
+    try {
+      await shell.openExternal(parsedAuthUrl.toString())
+    } catch (error) {
+      this.pendingGoogleLogin = null
+      throw new Error('No se pudo abrir el navegador para iniciar sesión con Google.', {
+        cause: error
+      })
+    }
+  }
+
+  async completeGoogleSignIn(callbackUrl: string): Promise<ElectronAuthUpdate> {
+    if (callbackUrl.length > 8192) {
+      throw new Error('El enlace de retorno de JBrowser no es válido.')
+    }
+    const callback = new URL(callbackUrl)
+    if (
+      callback.protocol !== 'jbrowser:' ||
+      callback.hostname !== 'auth' ||
+      callback.pathname !== '/callback' ||
+      callback.username ||
+      callback.password ||
+      callback.port ||
+      callback.hash ||
+      callback.searchParams.size !== 1 ||
+      (callback.searchParams.getAll('code').length !== 1 &&
+        callback.searchParams.getAll('error').length !== 1)
+    ) {
+      throw new Error('El enlace de retorno de JBrowser no es válido.')
+    }
+
+    const error = callback.searchParams.get('error')
+    if (error !== null) {
+      this.pendingGoogleLogin = null
+      return { user: this.getUser(), error: 'No se pudo completar el inicio de sesión con Google.' }
+    }
+
+    const code = callback.searchParams.get('code')
+    const pending = this.pendingGoogleLogin
+    this.pendingGoogleLogin = null
+    if (!code || code.length > 4096 || !pending || pending.expiresAt <= Date.now()) {
+      throw new Error('El código de Google expiró. Vuelve a intentarlo desde JBrowser.')
+    }
+
+    const response = await this.requestJson('/api/electron/auth/google/exchange', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, code_verifier: pending.verifier })
+    })
+    const session = {
+      token: requiredString(response.token, 'el token de sesión'),
+      user: parseUser(response.user)
+    }
+    await this.storeSessionOrRevoke(session)
+    return { user: { ...session.user } }
+  }
+
+  async signOut(): Promise<void> {
+    this.loadStoredSession()
+    if (!this.storedSession) return
+    try {
+      await this.requestJson('/api/electron/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.storedSession.token}` }
+      })
+    } catch (error) {
+      this.clearStoredSession()
+      throw new Error(
+        'La sesión se cerró en este dispositivo, pero no se pudo revocar en el servidor.',
+        { cause: error }
+      )
+    }
+    this.clearStoredSession()
+  }
+
+  private async requestJson(
+    path: string,
+    init: { method: string; headers?: Record<string, string>; body?: string }
+  ): Promise<Record<string, unknown>> {
+    const url = new URL(path, AUTH_API_ORIGIN)
+    if (url.origin !== AUTH_API_ORIGIN || url.protocol !== 'https:') {
+      throw new Error('La dirección del servicio de autenticación no es válida.')
+    }
+    let response: Response
+    try {
+      response = await net.fetch(url.toString(), {
+        method: init.method,
+        headers: { Accept: 'application/json', ...init.headers },
+        body: init.body
+      })
+    } catch (error) {
+      throw new Error('No se pudo conectar con el servidor de JBrowser.', { cause: error })
+    }
+
+    const text = await response.text()
+    let body: unknown
+    try {
+      body = JSON.parse(text)
+    } catch (error) {
+      throw new Error(
+        `El servidor de JBrowser devolvió una respuesta inválida (HTTP ${response.status}).`,
+        {
+          cause: error
+        }
+      )
+    }
+    if (!isRecord(body)) {
+      throw new Error(
+        `El servidor de JBrowser devolvió una respuesta inválida (HTTP ${response.status}).`
+      )
+    }
+    if (!response.ok || body.success === false) {
+      throw new Error(
+        typeof body.message === 'string'
+          ? body.message
+          : `No se pudo completar la solicitud (HTTP ${response.status}).`
+      )
+    }
+    return body
+  }
+
+  private loadStoredSession(): void {
+    if (this.sessionLoaded) return
+    if (!existsSync(this.sessionPath)) {
+      this.sessionLoaded = true
+      return
+    }
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error('El almacenamiento cifrado del sistema no está disponible.')
+    }
+    try {
+      const parsed: unknown = JSON.parse(safeStorage.decryptString(readFileSync(this.sessionPath)))
+      if (
+        !isRecord(parsed) ||
+        typeof parsed.token !== 'string' ||
+        !parsed.token ||
+        !isRecord(parsed.user)
+      ) {
+        throw new Error('El archivo de sesión de JBrowser no tiene un formato válido.')
+      }
+      this.storedSession = { token: parsed.token, user: parseUser(parsed.user) }
+      this.sessionLoaded = true
+    } catch (error) {
+      throw new Error('No se pudo leer la sesión cifrada de JBrowser.', { cause: error })
+    }
+  }
+
+  private storeSession(session: StoredSession): void {
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error('El almacenamiento cifrado del sistema no está disponible.')
+    }
+    const userDataPath = app.getPath('userData')
+    mkdirSync(userDataPath, { recursive: true })
+    const temporaryPath = join(userDataPath, `jbrowser-auth-${randomUUID()}.tmp`)
+    try {
+      writeFileSync(temporaryPath, safeStorage.encryptString(JSON.stringify(session)), {
+        mode: 0o600,
+        flag: 'wx'
+      })
+      renameSync(temporaryPath, this.sessionPath)
+    } catch (error) {
+      if (existsSync(temporaryPath)) unlinkSync(temporaryPath)
+      throw new Error('No se pudo guardar la sesión cifrada de JBrowser.', { cause: error })
+    }
+    this.storedSession = session
+    this.sessionLoaded = true
+  }
+
+  private async storeSessionOrRevoke(session: StoredSession): Promise<void> {
+    try {
+      this.storeSession(session)
+    } catch (storageError) {
+      try {
+        await this.requestJson('/api/electron/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${session.token}` }
+        })
+      } catch (revokeError) {
+        throw new AggregateError(
+          [storageError, revokeError],
+          'No se pudo guardar la sesión local ni revocar la sesión del servidor.',
+          { cause: revokeError }
+        )
+      }
+      throw storageError
+    }
+  }
+
+  private clearStoredSession(): void {
+    this.loadStoredSession()
+    if (existsSync(this.sessionPath)) unlinkSync(this.sessionPath)
+    this.storedSession = null
+    this.sessionLoaded = true
+  }
+}

@@ -7,7 +7,8 @@ import type {
   HomeDynamicWallpaperUpdate,
   HomeTabPlaybackActivity,
   BrowserSearchSettings,
-  BrowserPersistentWallpaperAPI
+  BrowserPersistentWallpaperAPI,
+  ElectronAuthUpdate
 } from './types'
 
 document.addEventListener('fullscreenchange', () => {
@@ -29,6 +30,19 @@ const browserHistory: BrowserHistoryAPI = {
 
 const browserHome: BrowserHomeAPI = {
   navigate: (input) => ipcRenderer.invoke('home:navigate', input),
+  getAuthUser: () => ipcRenderer.invoke('home:auth:get-user'),
+  signIn: (email, password) => ipcRenderer.invoke('home:auth:sign-in', email, password),
+  register: (username, email, password, terms) =>
+    ipcRenderer.invoke('home:auth:register', username, email, password, terms),
+  resendVerification: (email) => ipcRenderer.invoke('home:auth:resend-verification', email),
+  beginGoogleSignIn: () => ipcRenderer.invoke('home:auth:google'),
+  signOut: () => ipcRenderer.invoke('home:auth:sign-out'),
+  onAuthChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, update: ElectronAuthUpdate): void =>
+      callback(update)
+    ipcRenderer.on('home:auth:changed', listener)
+    return () => ipcRenderer.removeListener('home:auth:changed', listener)
+  },
   getSearchSettings: () => ipcRenderer.invoke('home:get-search-settings'),
   setDefaultSearchEngine: (engineId) =>
     ipcRenderer.invoke('home:set-default-search-engine', engineId),

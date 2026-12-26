@@ -29,7 +29,7 @@ class EmailServiceTest {
 
         Mail mail = mailbox.getMailsSentTo("user@example.com").getFirst();
         assertEquals("Verifica tu correo electrónico - JBrowser", mail.getSubject());
-        assertTrue(mail.getHtml().contains("https://youtube.jakdev.com/email-redirect?type=verify-email&amp;token=verification-token"));
+        assertTrue(mail.getHtml().contains("https://jbrowser.jakdev.com/email-redirect?type=verify-email&amp;token=verification-token"));
         assertTrue(mail.getHtml().contains("&lt;User&gt;"));
     }
 

@@ -246,6 +246,7 @@ public class BrowserHistoryController {
         UUID sessionId = UUID.fromString(request.sessionId());
         UUID clientWindowId = UUID.fromString(request.windowId());
         UUID clientTabId = parseUuid(request.tabId());
+        UUID previousClientTabId = parseUuid(request.previousTabId());
         UUID eventId = UUID.fromString(request.eventId());
         OffsetDateTime occurredAt = parseOccurredAt(request.occurredAt());
         int offsetMinutes = request.utcOffsetMinutes() == null ? 0 : request.utcOffsetMinutes();
@@ -301,6 +302,20 @@ public class BrowserHistoryController {
 
         UUID windowId = ensureWindow(sessionId, clientWindowId);
         UUID tabId = clientTabId == null ? null : ensureTab(sessionId, windowId, clientTabId, request);
+        UUID previousTabId = null;
+        if (previousClientTabId != null) {
+            @SuppressWarnings("unchecked")
+            List<UUID> previousTabs = entityManager.createNativeQuery("""
+                    SELECT id FROM browser_tabs
+                    WHERE browser_session_id = :sessionId AND window_id = :windowId
+                      AND client_tab_id = :previousClientTabId
+                    """)
+                    .setParameter("sessionId", sessionId)
+                    .setParameter("windowId", windowId)
+                    .setParameter("previousClientTabId", previousClientTabId)
+                    .getResultList();
+            if (!previousTabs.isEmpty()) previousTabId = previousTabs.get(0);
+        }
         if (tabId != null && Set.of("tab_opened", "tab_closed").contains(request.eventType())) {
             Number lifecycleCount = (Number) entityManager.createNativeQuery("""
                     SELECT COUNT(*) FROM browser_activity_events
@@ -379,8 +394,7 @@ public class BrowserHistoryController {
                     .setParameter("sessionId", sessionId)
                     .setParameter("windowId", windowId)
                     .setParameter("tabId", tabId)
-                    .setParameter("previousClientTabId",
-                            request.previousTabId() == null ? null : parseUuid(request.previousTabId()))
+                    .setParameter("previousTabId", previousTabId)
                     .setParameter("entryId", eventId)
                     .setParameter("sequence", eventSequence.longValue())
                     .setParameter("previousEntry", previousEntries.isEmpty() ? null : previousEntries.get(0))
@@ -398,10 +412,7 @@ public class BrowserHistoryController {
                      previous_tab_id, tab_sort_order, tab_title, navigation_entry_id, event_type, interaction_type, target_type, page_url,
                      page_title, destination_url, navigation_source, occurred_at, timezone_id, utc_offset_minutes)
                 VALUES (:sessionId, :sequence, :eventId, :windowId, :tabId,
-                        (SELECT id FROM browser_tabs
-                         WHERE browser_session_id = :sessionId AND window_id = :windowId
-                           AND client_tab_id = :previousClientTabId),
-                        :tabSortOrder, :tabTitle,
+                        :previousTabId, :tabSortOrder, :tabTitle,
                         :navigationEntryId, :eventType, :interactionType, :targetType, :pageUrl, :pageTitle,
                         :destinationUrl, :navigationSource, :occurredAt, :timezone, :offset)
                 ON CONFLICT (browser_session_id, client_event_id) DO NOTHING
@@ -411,6 +422,8 @@ public class BrowserHistoryController {
                 .setParameter("eventId", eventId)
                 .setParameter("windowId", windowId)
                 .setParameter("tabId", tabId)
+                .setParameter("previousClientTabId",
+                        request.previousTabId() == null ? null : parseUuid(request.previousTabId()))
                 .setParameter("tabSortOrder", request.tabSortOrder())
                 .setParameter("tabTitle", bounded(request.tabTitle() == null
                         ? request.pageTitle()

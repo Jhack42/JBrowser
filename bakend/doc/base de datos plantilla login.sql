@@ -496,6 +496,21 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1
         FROM pg_constraint
+        WHERE conname = 'fk_browser_activity_previous_tab'
+          AND conrelid = 'browser_activity_events'::regclass
+    ) THEN
+        ALTER TABLE browser_activity_events
+            ADD CONSTRAINT fk_browser_activity_previous_tab
+            FOREIGN KEY (previous_tab_id)
+            REFERENCES browser_tabs(id)
+            ON DELETE SET NULL;
+    END IF;
+END $$;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
         WHERE conname = 'ck_browser_activity_tab_sort_order'
           AND conrelid = 'browser_activity_events'::regclass
     ) THEN

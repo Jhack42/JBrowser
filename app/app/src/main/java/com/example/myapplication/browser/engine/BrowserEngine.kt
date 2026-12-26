@@ -6,6 +6,7 @@ import android.view.View
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.WebChromeClient
+import android.webkit.PermissionRequest
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -26,6 +27,7 @@ fun BrowserEngine(
     javaScriptEnabled: Boolean,
     onPageState: (Long, String?, String?, Int, Boolean, Boolean, Boolean) -> Unit,
     onDownload: (String, String?, String?, String?) -> Unit,
+    onWebPermissionRequest: (PermissionRequest) -> Unit,
     onWebViewReady: (Long, WebView?) -> Unit,
     onStateSaved: (Long, Bundle) -> Unit,
     modifier: Modifier = Modifier
@@ -33,7 +35,7 @@ fun BrowserEngine(
     val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: return
     Box(modifier) {
         key(activeTab.id) {
-            SystemWebView(activeTab, true, javaScriptEnabled, onPageState, onDownload, onWebViewReady, onStateSaved)
+            SystemWebView(activeTab, true, javaScriptEnabled, onPageState, onDownload, onWebPermissionRequest, onWebViewReady, onStateSaved)
         }
     }
 }
@@ -45,11 +47,13 @@ private fun SystemWebView(
     javaScriptEnabled: Boolean,
     onPageState: (Long, String?, String?, Int, Boolean, Boolean, Boolean) -> Unit,
     onDownload: (String, String?, String?, String?) -> Unit,
+    onWebPermissionRequest: (PermissionRequest) -> Unit,
     onWebViewReady: (Long, WebView?) -> Unit,
     onStateSaved: (Long, Bundle) -> Unit
 ) {
     val latestPageState = rememberUpdatedState(onPageState)
     val latestDownload = rememberUpdatedState(onDownload)
+    val latestPermissionRequest = rememberUpdatedState(onWebPermissionRequest)
     val latestWebViewReady = rememberUpdatedState(onWebViewReady)
     val latestStateSaved = rememberUpdatedState(onStateSaved)
     AndroidView(
@@ -82,6 +86,10 @@ private fun SystemWebView(
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
+                    override fun onPermissionRequest(request: PermissionRequest) {
+                        latestPermissionRequest.value(request)
+                    }
+
                     override fun onProgressChanged(view: WebView, newProgress: Int) {
                         latestPageState.value(tab.id, view.url, view.title, newProgress, newProgress < 100, view.canGoBack(), view.canGoForward())
                     }

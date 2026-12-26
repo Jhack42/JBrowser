@@ -48,6 +48,8 @@ function getActivityLabel(event: BrowserActivityEvent): string {
       return 'Cambio a otra pestaña'
     case 'tab_closed':
       return 'Se cerró una pestaña'
+    case 'tab_reordered':
+      return 'Se movió la pestaña'
     case 'navigation':
       return 'Navegación en la pestaña'
     case 'page_reloaded':
@@ -76,27 +78,39 @@ interface HistorySessionBoundaryNodeData extends Record<string, unknown> {
   vertical: boolean
 }
 
-interface HistoryTabColumnNodeData extends Record<string, unknown> {
+interface HistoryTabLifecycleNodeData extends Record<string, unknown> {
+  event: BrowserActivityEvent
   label: string
   tabId: string
-  horizontal: boolean
+  state: 'opened' | 'closed'
 }
 
-interface HistoryColumnDividerNodeData extends Record<string, unknown> {
+interface HistoryTabLaneNodeData extends Record<string, unknown> {
   vertical: boolean
+  opened: boolean
+  closed: boolean
+  startOffset: number
+  endOffset: number
+  reverse: boolean
+  height?: number
+  width?: number
+  openingY?: number
+  closingY?: number
+  startX?: number
+  endX?: number
 }
 
 type HistoryFlowNode = Node<HistoryFlowNodeData, 'history-event'>
 type HistoryDayNode = Node<HistoryDayNodeData, 'history-day'>
 type HistorySessionBoundaryNode = Node<HistorySessionBoundaryNodeData, 'history-session-boundary'>
-type HistoryTabColumnNode = Node<HistoryTabColumnNodeData, 'history-tab-column'>
-type HistoryColumnDividerNode = Node<HistoryColumnDividerNodeData, 'history-column-divider'>
+type HistoryTabLifecycleNode = Node<HistoryTabLifecycleNodeData, 'history-tab-lifecycle'>
+type HistoryTabLaneNode = Node<HistoryTabLaneNodeData, 'history-tab-lane'>
 type TimelineNode =
   | HistoryFlowNode
   | HistoryDayNode
   | HistorySessionBoundaryNode
-  | HistoryTabColumnNode
-  | HistoryColumnDividerNode
+  | HistoryTabLifecycleNode
+  | HistoryTabLaneNode
 type TimelineDirection = 'TB' | 'BT' | 'LR' | 'RL'
 
 function isSessionBoundaryEvent(event: BrowserActivityEvent): boolean {
@@ -189,26 +203,136 @@ function HistorySessionBoundaryNodeView({
   )
 }
 
-function HistoryTabColumnNodeView({ data }: NodeProps<HistoryTabColumnNode>): React.JSX.Element {
+function HistoryTabLifecycleNodeView({
+  data
+}: NodeProps<HistoryTabLifecycleNode>): React.JSX.Element {
+  const opened = data.state === 'opened'
+  const time = new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit'
+  }).format(data.event.occurredAt)
+
   return (
     <div
-      className={`history-tab-column ${data.horizontal ? 'history-tab-column--horizontal' : ''}`}
+      className={`history-tab-lifecycle ${opened ? 'history-tab-lifecycle--opened' : 'history-tab-lifecycle--closed'}`}
       title={data.tabId}
+      aria-label={`${opened ? 'Pestaña abierta' : 'Pestaña cerrada'}: ${data.label}, ${time}`}
     >
-      <span>Pestaña</span>
-      <strong>{data.label}</strong>
+      <span aria-hidden="true" className="history-tab-lifecycle__icon">
+        {opened ? '+' : '\u00d7'}
+      </span>
+      <span className="history-tab-lifecycle__copy">
+        <span>{opened ? 'Nace la pestaña' : 'Se cerró la pestaña'}</span>
+        <strong>{data.label}</strong>
+      </span>
+      <time>{time}</time>
     </div>
   )
 }
 
-function HistoryColumnDividerNodeView({
-  data
-}: NodeProps<HistoryColumnDividerNode>): React.JSX.Element {
+function HistoryTabLaneNodeView({ data }: NodeProps<HistoryTabLaneNode>): React.JSX.Element {
+  if (data.vertical) {
+    const height = Math.max(data.height ?? 180, 180)
+    const yStart = data.openingY ?? (data.reverse ? height : 0)
+    const yEnd = data.closingY ?? (data.reverse ? 0 : height)
+    const openingTip = data.reverse ? yStart - 42 : yStart + 42
+    const closingTip = data.reverse ? yEnd + 42 : yEnd - 42
+    return (
+      <svg
+        aria-label="Vida de la pestaña"
+        className="history-tab-lane-svg"
+        width="238"
+        height={height}
+      >
+        {data.opened && (
+          <>
+            <path
+              d={`M 119 ${yStart} L 82 ${openingTip}`}
+              fill="none"
+              stroke="#72d8ff"
+              strokeLinecap="round"
+              strokeWidth="3"
+            />
+            <path
+              d={`M 119 ${yStart} L 156 ${openingTip}`}
+              fill="none"
+              stroke="#72d8ff"
+              strokeLinecap="round"
+              strokeWidth="3"
+            />
+            <path
+              d={`M 82 ${openingTip} L 82 ${yEnd}`}
+              fill="none"
+              stroke="#72d8ff"
+              strokeLinecap="round"
+              strokeWidth="3"
+            />
+            <path
+              d={`M 156 ${openingTip} L 156 ${yEnd}`}
+              fill="none"
+              stroke="#72d8ff"
+              strokeLinecap="round"
+              strokeWidth="3"
+            />
+          </>
+        )}
+        {!data.opened && (
+          <>
+            <path
+              d={`M 82 0 L 82 ${height}`}
+              fill="none"
+              stroke="#72d8ff"
+              strokeLinecap="round"
+              strokeWidth="3"
+            />
+            <path
+              d={`M 156 0 L 156 ${height}`}
+              fill="none"
+              stroke="#72d8ff"
+              strokeLinecap="round"
+              strokeWidth="3"
+            />
+          </>
+        )}
+        {data.closed && (
+          <>
+            <path
+              d={`M 82 ${closingTip} L 119 ${yEnd}`}
+              fill="none"
+              stroke="#72d8ff"
+              strokeLinecap="round"
+              strokeWidth="3"
+            />
+            <path
+              d={`M 156 ${closingTip} L 119 ${yEnd}`}
+              fill="none"
+              stroke="#72d8ff"
+              strokeLinecap="round"
+              strokeWidth="3"
+            />
+          </>
+        )}
+      </svg>
+    )
+  }
+
+  const length = Math.max(data.width ?? 180, 180)
   return (
-    <div
-      aria-label="Separación de pestañas"
-      className={`history-column-divider ${data.vertical ? 'history-column-divider--vertical' : 'history-column-divider--horizontal'}`}
-    />
+    <svg
+      aria-label="Vida de la pestaña"
+      className="history-tab-lane-svg"
+      width={length}
+      height="190"
+    >
+      <path
+        d={`M ${data.reverse ? length : 0} 95 L ${data.reverse ? 0 : length} 95`}
+        fill="none"
+        stroke="#72d8ff"
+        strokeLinecap="round"
+        strokeWidth="3"
+      />
+    </svg>
   )
 }
 
@@ -216,8 +340,8 @@ const historyNodeTypes = {
   'history-event': HistoryFlowEventNode,
   'history-day': HistoryFlowDayNode,
   'history-session-boundary': HistorySessionBoundaryNodeView,
-  'history-tab-column': HistoryTabColumnNodeView,
-  'history-column-divider': HistoryColumnDividerNodeView
+  'history-tab-lifecycle': HistoryTabLifecycleNodeView,
+  'history-tab-lane': HistoryTabLaneNodeView
 }
 
 const timelineDirections: { value: TimelineDirection; label: string }[] = [
@@ -487,11 +611,33 @@ export default function BrowserHistoryPage(): React.JSX.Element {
   const visibleTimeline = useMemo(() => orderedTimeline.slice(-200), [orderedTimeline])
   const timelineGraph = useMemo(() => {
     const laneMeta = new Map<string, { sortOrder: number; title: string; firstSeen: number }>()
-    const activeTabs: string[] = []
+    const activeTabsBySession = new Map<string, string[]>()
     const laneAtEvent = new Map<string, number>()
-    visibleTimeline.forEach((event, firstSeen) => {
+    const eventPositionY = new Map<string, number>()
+    const eventPositionX = new Map<string, number>()
+    const laneIndexAtEvent = new Map<string, number>()
+    const laneCountAtEvent = new Map<string, number>()
+    const sessionEndedAt = new Map<string, number>()
+
+    for (const event of visibleTimeline) {
+      if (event.type === 'session_ended') {
+        const endedAt = sessionEndedAt.get(event.sessionId)
+        if (endedAt === undefined || event.occurredAt > endedAt) {
+          sessionEndedAt.set(event.sessionId, event.occurredAt)
+        }
+      }
+    }
+
+    const usableTimeline = visibleTimeline.filter((event) => {
+      const endedAt = sessionEndedAt.get(event.sessionId)
+      return endedAt === undefined || event.occurredAt <= endedAt
+    })
+
+    usableTimeline.forEach((event, firstSeen) => {
       if (!event.tabId || isSessionBoundaryEvent(event)) return
       const tabId = event.tabId
+      const activeTabs = activeTabsBySession.get(event.sessionId) ?? []
+      activeTabsBySession.set(event.sessionId, activeTabs)
       const current = laneMeta.get(tabId)
       if (!current) {
         laneMeta.set(tabId, {
@@ -500,7 +646,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
           firstSeen
         })
       } else {
-        if (event.tabSortOrder !== null && event.tabSortOrder < current.sortOrder) {
+        if (event.tabSortOrder !== null) {
           current.sortOrder = event.tabSortOrder
         }
         if (event.tabTitle) current.title = event.tabTitle
@@ -511,16 +657,25 @@ export default function BrowserHistoryPage(): React.JSX.Element {
         activeTabs.sort((tabIdA, tabIdB) => {
           const metaA = laneMeta.get(tabIdA)
           const metaB = laneMeta.get(tabIdB)
-          return (
-            (metaA?.sortOrder ?? 1_000_000) - (metaB?.sortOrder ?? 1_000_000) ||
-            (metaA?.firstSeen ?? 0) - (metaB?.firstSeen ?? 0)
-          )
+          return (metaA?.sortOrder ?? 1_000_000) - (metaB?.sortOrder ?? 1_000_000)
+        })
+      } else if (event.type === 'tab_reordered') {
+        if (!activeTabs.includes(tabId)) activeTabs.push(tabId)
+        activeTabs.sort((tabIdA, tabIdB) => {
+          const metaA = laneMeta.get(tabIdA)
+          const metaB = laneMeta.get(tabIdB)
+          return (metaA?.sortOrder ?? 1_000_000) - (metaB?.sortOrder ?? 1_000_000)
         })
       } else if (event.type !== 'tab_closed' && event.tabId && !activeTabs.includes(tabId)) {
         activeTabs.push(tabId)
       }
 
-      laneAtEvent.set(event.id, activeTabs.indexOf(tabId))
+      const laneIndex = activeTabs.indexOf(tabId)
+      const centeredLaneIndex = laneIndex >= 0 ? laneIndex - (activeTabs.length - 1) / 2 : 0
+      const laneCenterX = 119 + centeredLaneIndex * 290
+      laneAtEvent.set(event.id, laneCenterX)
+      laneIndexAtEvent.set(event.id, laneIndex >= 0 ? laneIndex : 0)
+      laneCountAtEvent.set(event.id, activeTabs.length)
       if (event.type === 'tab_closed') {
         const closedIndex = activeTabs.indexOf(tabId)
         if (closedIndex >= 0) activeTabs.splice(closedIndex, 1)
@@ -565,30 +720,6 @@ export default function BrowserHistoryPage(): React.JSX.Element {
     const nodes: TimelineNode[] = []
     let mainOffset = 0
 
-    orderedLaneIds.forEach((tabId, lane) => {
-      const meta = laneMeta.get(tabId)
-      if (!meta) return
-      nodes.push({
-        id: `tab-column:${tabId}`,
-        type: 'history-tab-column',
-        position: vertical
-          ? {
-              x: lane * 290 + 30,
-              y: reverse ? 0 : -52
-            }
-          : {
-              x: reverse ? 0 : -180,
-              y: lane * 190 + 30
-            },
-        style: vertical ? { width: eventWidth, height: 42 } : { width: 160, height: 42 },
-        data: {
-          label: meta.title,
-          tabId,
-          horizontal: !vertical
-        }
-      })
-    })
-
     for (const [dayId, dayEvents] of eventsByDay) {
       const dayDate = new Date(dayEvents[0].occurredAt)
       const dayLabel = new Intl.DateTimeFormat(undefined, {
@@ -613,7 +744,6 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       const headerSpace = vertical ? 60 : 280
       const eventStep = vertical ? 168 : 300
       dayEvents.forEach((event, index) => {
-        const lane = event.tabId ? (laneAtEvent.get(event.id) ?? 0) : 0
         const timeOffset = mainOffset + headerSpace + index * eventStep
         if (isSessionBoundaryEvent(event)) {
           const boundaryWidth = vertical ? headerWidth : 36
@@ -629,15 +759,52 @@ export default function BrowserHistoryPage(): React.JSX.Element {
           })
           return
         }
+        const laneCenterX = event.tabId ? laneAtEvent.get(event.id) : undefined
+        const laneIndex = laneIndexAtEvent.get(event.id) ?? 0
+        const laneCount = laneCountAtEvent.get(event.id) ?? 1
+        const laneCenterY = 95 + (laneIndex - (laneCount - 1) / 2) * 190
+        if (event.type === 'tab_opened' || event.type === 'tab_closed') {
+          const lifecycleWidth = vertical ? 238 : 180
+          const lifecycleHeight = 44
+          const lifecyclePosition = vertical
+            ? {
+                x: (laneCenterX ?? 119) - lifecycleWidth / 2,
+                y: reverse ? -timeOffset - lifecycleHeight : timeOffset
+              }
+            : {
+                x: reverse ? -timeOffset - lifecycleWidth : timeOffset,
+                y: laneCenterY - lifecycleHeight / 2
+              }
+          eventPositionY.set(event.id, lifecyclePosition.y)
+          eventPositionX.set(event.id, lifecyclePosition.x + lifecycleWidth / 2)
+          nodes.push({
+            id: event.id,
+            type: 'history-tab-lifecycle',
+            position: lifecyclePosition,
+            style: { width: lifecycleWidth, height: lifecycleHeight, zIndex: 30 },
+            data: {
+              event,
+              label:
+                event.tabTitle ??
+                laneMeta.get(event.tabId ?? '')?.title ??
+                `Pestaña ${event.tabId?.slice(0, 8) ?? ''}`,
+              tabId: event.tabId ?? '',
+              state: event.type === 'tab_opened' ? 'opened' : 'closed'
+            }
+          })
+          return
+        }
         const eventNodePosition = vertical
           ? {
-              x: lane * 290 + 30,
+              x: laneCenterX ? laneCenterX - eventWidth / 2 : 30,
               y: reverse ? -timeOffset - eventHeight : timeOffset
             }
           : {
               x: reverse ? -timeOffset - eventWidth : timeOffset,
-              y: lane * 190 + 30
+              y: laneCenterY - 80
             }
+        eventPositionY.set(event.id, eventNodePosition.y)
+        eventPositionX.set(event.id, eventNodePosition.x + eventWidth / 2)
         nodes.push({
           id: event.id,
           type: 'history-event',
@@ -657,44 +824,84 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       mainOffset += headerSpace + dayEvents.length * eventStep + 28
     }
 
-    for (let lane = 1; lane < orderedLaneIds.length; lane += 1) {
+    orderedLaneIds.forEach((tabId, lane) => {
+      const openedEvent = usableTimeline.find(
+        (event) => event.tabId === tabId && event.type === 'tab_opened'
+      )
+      const closedEvent = usableTimeline.find(
+        (event) => event.tabId === tabId && event.type === 'tab_closed'
+      )
+      const startOffset = openedEvent ? (laneAtEvent.get(openedEvent.id) ?? lane) : lane
+      const endOffset = closedEvent ? (laneAtEvent.get(closedEvent.id) ?? lane) : lane
       if (vertical) {
+        const absoluteOpeningY = openedEvent ? eventPositionY.get(openedEvent.id) : undefined
+        const absoluteClosingY = closedEvent ? eventPositionY.get(closedEvent.id) : undefined
+        const openingY = absoluteOpeningY ?? 0
+        const closingY = absoluteClosingY ?? mainOffset
+        const segmentTop = Math.min(openingY, closingY)
+        const segmentHeight = Math.max(Math.abs(closingY - openingY), 180)
+        const openingCenterX = openedEvent ? laneAtEvent.get(openedEvent.id) : 119 + lane * 290
+        const segmentPositionX = (openingCenterX ?? 119) - 119
         nodes.push({
-          id: `tab-divider:${lane}`,
-          type: 'history-column-divider',
+          id: `tab-lane:${tabId}`,
+          type: 'history-tab-lane',
           position: {
-            x: lane * 290 + 15,
-            y: reverse ? -mainOffset : 0
+            x: segmentPositionX,
+            y: segmentTop
           },
           style: {
-            width: 2,
-            height: Math.max(mainOffset, 24),
+            width: 238,
+            height: segmentHeight,
             zIndex: 20
           },
-          data: { vertical: true }
+          data: {
+            vertical: true,
+            opened: Boolean(openedEvent),
+            closed: Boolean(closedEvent),
+            startOffset,
+            endOffset,
+            reverse,
+            height: segmentHeight,
+            openingY: openingY - segmentTop,
+            closingY: closingY - segmentTop
+          }
         })
       } else {
+        const absoluteOpeningX = openedEvent ? eventPositionX.get(openedEvent.id) : undefined
+        const absoluteClosingX = closedEvent ? eventPositionX.get(closedEvent.id) : undefined
+        const openingX = absoluteOpeningX ?? 0
+        const closingX = absoluteClosingX ?? mainOffset
+        const segmentLeft = Math.min(openingX, closingX)
+        const segmentWidth = Math.max(Math.abs(closingX - openingX), 180)
         nodes.push({
-          id: `tab-divider:${lane}`,
-          type: 'history-column-divider',
+          id: `tab-lane:${tabId}`,
+          type: 'history-tab-lane',
           position: {
-            x: reverse ? -mainOffset : 0,
+            x: reverse ? -segmentLeft - segmentWidth : segmentLeft,
             y: lane * 190 + 15
           },
           style: {
-            width: Math.max(mainOffset, 24),
-            height: 2,
+            width: segmentWidth,
+            height: 190,
             zIndex: 20
           },
-          data: { vertical: false }
+          data: {
+            vertical: false,
+            opened: Boolean(openedEvent),
+            closed: Boolean(closedEvent),
+            startOffset,
+            endOffset,
+            reverse,
+            width: segmentWidth
+          }
         })
       }
-    }
+    })
 
     const edges: Edge[] = []
-    for (let index = 1; index < visibleTimeline.length; index += 1) {
-      const event = visibleTimeline[index]
-      const previousEvent = visibleTimeline[index - 1]
+    for (let index = 1; index < usableTimeline.length; index += 1) {
+      const event = usableTimeline[index]
+      const previousEvent = usableTimeline[index - 1]
       if (isSessionBoundaryEvent(previousEvent) || isSessionBoundaryEvent(event)) continue
       if (
         previousEvent.type === 'tab_opened' ||
@@ -946,6 +1153,14 @@ export default function BrowserHistoryPage(): React.JSX.Element {
                     <span className="inline-flex items-center gap-1.5">
                       <span className="h-0.5 w-4 border-t-2 border-dashed border-[#c39bff]" />
                       Cambio de pestaña
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="history-legend-dot history-legend-dot--opened" />
+                      Apertura
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="history-legend-dot history-legend-dot--closed" />
+                      Cierre
                     </span>
                   </div>
                 </div>

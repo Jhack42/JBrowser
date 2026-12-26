@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.webkit.WebView
 import androidx.lifecycle.AndroidViewModel
 import com.example.myapplication.browser.data.BrowserRepository
+import com.example.myapplication.browser.navigation.resolveAddress
 import com.example.myapplication.browser.model.BrowserBookmark
 import com.example.myapplication.browser.model.BrowserTab
 import com.example.myapplication.browser.model.BrowserUiState
@@ -63,13 +64,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun navigate(input: String) {
-        val value = input.trim()
-        if (value.isBlank()) return
-        val url = when {
-            value.startsWith("https://", true) || value.startsWith("http://", true) -> value
-            value.contains(' ') || !value.contains('.') -> "https://www.google.com/search?q=${UriEncoder.encode(value)}"
-            else -> "https://$value"
-        }
+        val url = resolveAddress(input) ?: return
         _uiState.update { state -> state.copy(tabs = state.tabs.map { if (it.id == state.activeTabId) it.copy(url = url, title = "Cargando…", progress = 0, isLoading = true) else it }) }
         _isBookmarked.value = repository.isBookmarked(url)
     }
@@ -112,8 +107,4 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun refreshBookmarkState() { _isBookmarked.value = _uiState.value.activeTab.url.let(repository::isBookmarked) }
 
     private fun faviconFor(url: String): String? = runCatching { "https://www.google.com/s2/favicons?domain=${android.net.Uri.parse(url).host}&sz=64" }.getOrNull()
-}
-
-private object UriEncoder {
-    fun encode(text: String): String = java.net.URLEncoder.encode(text, Charsets.UTF_8.name())
 }

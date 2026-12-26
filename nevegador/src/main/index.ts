@@ -1134,7 +1134,12 @@ function recordHistoryVisit(
   url: string,
   navigationSource: 'manual' | 'automatic' = 'manual'
 ): void {
-  if (tab.restoringTimelineNavigation || browserHistoryQuitting) return
+  if (
+    tab.restoringTimelineNavigation ||
+    tab.restoringTimelineUrl !== undefined ||
+    browserHistoryQuitting
+  )
+    return
   const contents = tab.view?.webContents
   if (!contents || !isHttpUrl(url)) {
     tab.historyVisitId = undefined
@@ -1289,6 +1294,7 @@ function isBrowserActivityType(value: string): value is BrowserActivityType {
     'tab_opened',
     'tab_activated',
     'tab_closed',
+    'tab_reordered',
     'navigation',
     'page_reloaded',
     'page_interaction',
@@ -1462,6 +1468,10 @@ function moveTabRecord(
     return getOrganization(session)
   }
   session.tabs = new Map(ordered.map((item) => [item.state.id, item]))
+  recordHistoryActivity(session, 'tab_reordered', record, {
+    url: record.state.url,
+    title: record.state.title
+  })
   session.groups = session.groups.filter(
     (group) =>
       group.id === groupId ||
@@ -2200,7 +2210,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     }, 350)
   })
   contents.on('did-navigate', (_event, url) => {
-    if (tab.restoringTimelineNavigation) return
+    if (tab.restoringTimelineNavigation || tab.restoringTimelineUrl !== undefined) return
     if (isCurrentView()) {
       const owner = getOwner()
       updateTab(owner, tab, {
@@ -2216,7 +2226,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     }
   })
   contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-    if (tab.restoringTimelineNavigation) return
+    if (tab.restoringTimelineNavigation || tab.restoringTimelineUrl !== undefined) return
     if (isCurrentView() && isMainFrame) {
       const entryIndex = contents.navigationHistory.getActiveIndex()
       if (tab.historyVisitId && tab.historyEntryIndex === entryIndex && isHttpUrl(url)) {
@@ -2704,18 +2714,9 @@ function createWindow(
     persistentYoutubePlayer: new PersistentYoutubePlaybackManager()
   }
   activeBrowserHistorySession = session
-  const hadRestoredTabs = session.tabs.size > 0
   sessions.set(windowId, session)
   if (startsBrowserHistorySession) recordHistoryActivity(session, 'session_started')
   if (!session.tabs.size && createInitialTab) addTab(session)
-  else if (hadRestoredTabs) {
-    for (const tab of session.tabs.values()) {
-      recordHistoryActivity(session, 'tab_opened', tab, {
-        url: tab.state.url,
-        title: tab.state.title
-      })
-    }
-  }
   const activeTab = session.tabs.get(session.activeTabId) ?? [...session.tabs.values()][0]
   if (activeTab) {
     if (!session.activeTabId) session.activeTabId = activeTab.state.id
@@ -2727,6 +2728,7 @@ function createWindow(
     activeView.setVisible(true)
     const activeUrl = isHomeUrl(activeTab.state.url) ? HOME_URL : activeTab.state.url
     activeTab.restoringTimelineNavigation = true
+    activeTab.restoringTimelineUrl = activeUrl
     activeTab.automaticTimelineNavigation = false
     void activeView.webContents.loadURL(activeUrl).catch((error: unknown) => {
       console.error('No se pudo restaurar la pestaña activa:', error)
@@ -3357,6 +3359,7 @@ ipcMain.handle('browser:activate-tab', (event, tabId: string): void => {
     view.setBounds(session.viewport)
     view.setVisible(true)
     tab.restoringTimelineNavigation = true
+    tab.restoringTimelineUrl = tab.state.url
     void view.webContents.loadURL(tab.state.url).catch((error: unknown) => {
       console.error('No se pudo cargar la pestaña restaurada:', error)
       tab.restoringTimelineNavigation = false

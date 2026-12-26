@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
@@ -52,7 +52,7 @@ import com.example.myapplication.browser.model.BrowserBookmark
 import com.example.myapplication.browser.model.DownloadEntry
 import com.example.myapplication.browser.model.HistoryEntry
 import com.example.myapplication.browser.tabs.BrowserViewModel
-import com.example.myapplication.features.home.SiteFavicon
+import com.example.myapplication.core.designsystem.SiteFavicon
 
 @Composable
 fun HistoryScreen(viewModel: BrowserViewModel, onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
@@ -122,7 +122,7 @@ fun SettingsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = MaterialTheme.shapes.medium) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Privacidad del navegador", style = MaterialTheme.typography.titleMedium)
-                    Text("Las cookies de terceros están bloqueadas. Los permisos de cámara, micrófono y ubicación requieren futuras solicitudes explícitas.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Cámara y micrófono se solicitan por sitio y requieren aprobación de Android. El acceso a ubicación web está desactivado.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Spacer(Modifier.height(1.dp))
@@ -148,7 +148,7 @@ private fun SettingsToggle(title: String, subtitle: String, checked: Boolean, on
 private fun LibraryScaffold(title: String, icon: ImageVector, onBack: () -> Unit, action: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
     Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
         Row(Modifier.fillMaxWidth().height(59.dp).padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, "Volver") }
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Volver") }
             Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp, end = 11.dp).size(20.dp))
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             action()

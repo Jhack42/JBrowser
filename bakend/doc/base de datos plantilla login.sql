@@ -441,7 +441,7 @@ CREATE TABLE IF NOT EXISTS browser_activity_events (
     navigation_entry_id UUID REFERENCES browser_navigation_entries(id) ON DELETE SET NULL,
     event_type VARCHAR(32) NOT NULL CHECK (event_type IN (
         'session_started', 'session_ended', 'window_focused', 'window_blurred',
-        'tab_opened', 'tab_activated', 'tab_closed', 'navigation', 'page_reloaded',
+        'tab_opened', 'tab_activated', 'tab_closed', 'tab_reordered', 'navigation', 'page_reloaded',
         'page_interaction', 'download_started', 'download_completed'
     )),
     interaction_type VARCHAR(24) CHECK (interaction_type IS NULL OR interaction_type IN (
@@ -526,7 +526,7 @@ CREATE INDEX IF NOT EXISTS idx_browser_activity_type_timeline
     ON browser_activity_events(browser_session_id, event_type, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_browser_activity_tab_lifecycle
     ON browser_activity_events(browser_session_id, tab_id, event_type, occurred_at)
-    WHERE event_type IN ('tab_opened', 'tab_closed');
+    WHERE event_type IN ('tab_opened', 'tab_closed', 'tab_reordered');
 
 COMMENT ON TABLE browser_navigation_entries IS
     'Recorrido cronologico de cada pestana; tab_id es la entidad estable y previous_entry_id enlaza la visita anterior.';

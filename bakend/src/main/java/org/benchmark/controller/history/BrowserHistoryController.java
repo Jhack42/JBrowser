@@ -29,7 +29,7 @@ public class BrowserHistoryController {
     private static final Set<String> PLATFORMS = Set.of("windows", "macos", "linux");
     private static final Set<String> EVENT_TYPES = Set.of(
             "session_started", "session_ended", "window_focused", "window_blurred",
-            "tab_opened", "tab_activated", "tab_closed", "navigation", "page_reloaded",
+            "tab_opened", "tab_activated", "tab_closed", "tab_reordered", "navigation", "page_reloaded",
             "page_interaction", "download_started", "download_completed");
     private static final Set<String> INTERACTIONS = Set.of(
             "link_click", "button_click", "media_play", "media_pause", "scroll",
@@ -500,19 +500,32 @@ public class BrowserHistoryController {
     private UUID ensureTab(UUID sessionId, UUID windowId, UUID clientTabId, HistoryEventRequest request) {
         entityManager.createNativeQuery("""
                 INSERT INTO browser_tabs
-                    (browser_session_id, window_id, client_tab_id, sort_order, current_url, current_title)
-                VALUES (:sessionId, :windowId, :clientTabId, :sortOrder, :url, :title)
+                    (browser_session_id, window_id, client_tab_id, created_at, closed_at,
+                     sort_order, current_url, current_title)
+                VALUES (:sessionId, :windowId, :clientTabId, :occurredAt, NULL,
+                        :sortOrder, :url, :title)
                 ON CONFLICT (window_id, client_tab_id) DO UPDATE
                 SET current_url = COALESCE(EXCLUDED.current_url, browser_tabs.current_url),
                     current_title = COALESCE(EXCLUDED.current_title, browser_tabs.current_title),
                     sort_order = CASE
                         WHEN EXCLUDED.sort_order >= 0 THEN EXCLUDED.sort_order
                         ELSE browser_tabs.sort_order
+                    END,
+                    created_at = CASE
+                        WHEN :eventType = 'tab_opened' AND browser_tabs.closed_at IS NOT NULL
+                            THEN EXCLUDED.created_at
+                        ELSE browser_tabs.created_at
+                    END,
+                    closed_at = CASE
+                        WHEN :eventType = 'tab_opened' THEN NULL
+                        ELSE browser_tabs.closed_at
                     END
                 """)
                 .setParameter("sessionId", sessionId)
                 .setParameter("windowId", windowId)
                 .setParameter("clientTabId", clientTabId)
+                .setParameter("eventType", request.eventType())
+                .setParameter("occurredAt", parseOccurredAt(request.occurredAt()))
                 .setParameter("sortOrder", request.tabSortOrder() == null ? 0 : request.tabSortOrder())
                 .setParameter("url", bounded(request.pageUrl(), 4096))
                 .setParameter("title", bounded(request.tabTitle() == null
@@ -539,7 +552,7 @@ public class BrowserHistoryController {
                 || request.occurredAt() == null || parseOccurredAt(request.occurredAt()) == null) {
             return "Los datos del evento de historial no son válidos";
         }
-        if (Set.of("tab_opened", "tab_activated", "tab_closed", "navigation", "page_reloaded",
+        if (Set.of("tab_opened", "tab_activated", "tab_closed", "tab_reordered", "navigation", "page_reloaded",
                 "page_interaction", "download_started", "download_completed").contains(request.eventType())
                 && request.tabId() == null) {
             return "El evento requiere una pestaña válida";

@@ -20,11 +20,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.ArrowOutward
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Card
@@ -46,16 +45,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import com.example.myapplication.browser.model.BrowserBookmark
 import com.example.myapplication.browser.model.HistoryEntry
+import com.example.myapplication.core.designsystem.SiteFavicon
 
 private data class Shortcut(val name: String, val url: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val color: Color)
 
 private val shortcuts = listOf(
     Shortcut("YouTube", "https://youtube.com", Icons.Outlined.Explore, Color(0xFFE56262)),
     Shortcut("Wikipedia", "https://wikipedia.org", Icons.Outlined.Language, Color(0xFF526D8A)),
-    Shortcut("Gmail", "https://mail.google.com", Icons.Outlined.OpenInNew, Color(0xFFE29660)),
+    Shortcut("Gmail", "https://mail.google.com", Icons.AutoMirrored.Outlined.OpenInNew, Color(0xFFE29660)),
     Shortcut("GitHub", "https://github.com", Icons.Outlined.ArrowOutward, Color(0xFF655B78))
 )
 
@@ -168,17 +167,6 @@ private fun SavedSite(title: String, url: String, onClick: () -> Unit) {
                 Text(UriLabel(url), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Icon(Icons.Outlined.ArrowOutward, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
-        }
-    }
-}
-
-@Composable
-fun SiteFavicon(url: String, modifier: Modifier = Modifier) {
-    val host = remember(url) { runCatching { android.net.Uri.parse(url).host }.getOrNull().orEmpty() }
-    Surface(modifier = modifier.size(38.dp), shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-        Box(contentAlignment = Alignment.Center) {
-            if (host.isNotBlank()) AsyncImage("https://www.google.com/s2/favicons?domain=$host&sz=64", contentDescription = null, modifier = Modifier.size(22.dp))
-            else Icon(Icons.Outlined.BookmarkBorder, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
         }
     }
 }

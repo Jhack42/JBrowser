@@ -95,6 +95,7 @@ interface TabRecord {
   historyVisitUrl?: string
   lastTimelineNavigationUrl?: string
   restoringTimelineNavigation?: boolean
+  restoringTimelineUrl?: string
 }
 
 interface WindowSession {
@@ -1128,10 +1129,7 @@ function broadcastHomeBackground(background: BrowserHomeBackground): void {
 }
 
 function recordHistoryVisit(tab: TabRecord, url: string): void {
-  if (tab.restoringTimelineNavigation) {
-    tab.restoringTimelineNavigation = false
-    return
-  }
+  if (tab.restoringTimelineNavigation) return
   const contents = tab.view?.webContents
   if (!contents || !isHttpUrl(url)) {
     tab.historyVisitId = undefined
@@ -1317,36 +1315,14 @@ function isBrowserTargetType(
   )
 }
 
-const interactionMessagePrefix = `__JBROWSER_ACTIVITY__:${randomUUID()}:`
-
-function installPageInteractionTracking(contents: WebContents, enabled: boolean): void {
-  const script = enabled
-    ? `(() => {
-        if (window.__jBrowserHistoryTrackingHandler) return
-        const handler = (event) => {
-          const target = event.target instanceof Element
-            ? event.target.closest('a,button,[role="button"],video,audio')
-            : null
-          if (!target) return
-          const isLink = target instanceof HTMLAnchorElement
-          const isMedia = target instanceof HTMLMediaElement
-          const interactionType = isLink ? 'link_click' : isMedia ? 'media_play' : 'button_click'
-          const targetType = isLink ? 'link' : isMedia ? 'media' : 'button'
-          const destinationUrl = isLink ? target.href : ''
-          console.debug(${JSON.stringify(interactionMessagePrefix)} + JSON.stringify({
-            interactionType, targetType, destinationUrl
-          }))
-        }
-        window.__jBrowserHistoryTrackingHandler = handler
-        document.addEventListener('click', handler, true)
-      })()`
-    : `(() => {
-        const handler = window.__jBrowserHistoryTrackingHandler
-        if (handler) document.removeEventListener('click', handler, true)
-        delete window.__jBrowserHistoryTrackingHandler
-      })()`
+function installPageInteractionTracking(contents: WebContents): void {
+  const script = `(() => {
+    const handler = window.__jBrowserHistoryTrackingHandler
+    if (handler) document.removeEventListener('click', handler, true)
+    delete window.__jBrowserHistoryTrackingHandler
+  })()`
   void contents.executeJavaScript(script).catch((error: unknown) => {
-    console.error('No se pudo actualizar el registro consentido de interacciones:', error)
+    console.error('No se pudo desactivar el registro de interacciones:', error)
   })
 }
 
@@ -2207,49 +2183,8 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
       }
     }, 350)
   })
-  contents.on('did-finish-load', () => {
-    if (
-      !isCurrentView() ||
-      !isHttpUrl(contents.getURL()) ||
-      !browserHistoryStore?.isInteractionTrackingEnabled()
-    ) {
-      return
-    }
-    installPageInteractionTracking(contents, true)
-  })
-  contents.on('console-message', (_event, _level, message) => {
-    if (!message.startsWith(interactionMessagePrefix)) return
-    if (!browserHistoryStore?.isInteractionTrackingEnabled()) return
-    let payload: unknown
-    try {
-      payload = JSON.parse(message.slice(interactionMessagePrefix.length))
-    } catch {
-      return
-    }
-    if (!payload || typeof payload !== 'object') return
-    const detail = payload as Record<string, unknown>
-    const allowedTypes = ['link_click', 'button_click', 'media_play'] as const
-    const interactionType = allowedTypes.find((value) => value === detail.interactionType)
-    const allowedTargets = ['link', 'button', 'media'] as const
-    const targetType = allowedTargets.find((value) => value === detail.targetType)
-    if (!interactionType || !targetType) return
-    const destinationUrl =
-      typeof detail.destinationUrl === 'string' && isHttpUrl(detail.destinationUrl)
-        ? detail.destinationUrl
-        : undefined
-    recordHistoryActivity(getOwner(), 'page_interaction', tab, {
-      interactionType,
-      targetType,
-      url: isHttpUrl(contents.getURL()) ? contents.getURL() : undefined,
-      title: contents.getTitle(),
-      destinationUrl
-    })
-  })
   contents.on('did-navigate', (_event, url) => {
-    if (tab.restoringTimelineNavigation) {
-      tab.restoringTimelineNavigation = false
-      return
-    }
+    if (tab.restoringTimelineNavigation) return
     if (isCurrentView()) {
       const owner = getOwner()
       updateTab(owner, tab, {
@@ -2272,10 +2207,6 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
           url,
           contents.getTitle() || tab.state.title
         )
-        recordHistoryActivity(getOwner(), 'navigation', tab, {
-          url,
-          title: contents.getTitle() || tab.state.title
-        })
         broadcastHistoryUpdated()
       } else {
         recordHistoryVisit(tab, url)
@@ -2286,6 +2217,12 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
         canGoBack: contents.navigationHistory.canGoBack(),
         canGoForward: contents.navigationHistory.canGoForward()
       })
+    }
+  })
+  contents.on('did-finish-load', () => {
+    if (tab.restoringTimelineNavigation) {
+      tab.restoringTimelineNavigation = false
+      tab.restoringTimelineUrl = undefined
     }
   })
   contents.on('page-title-updated', (_event, title) => {
@@ -2754,19 +2691,20 @@ function createWindow(
   sessions.set(windowId, session)
   if (startsBrowserHistorySession) recordHistoryActivity(session, 'session_started')
   if (!session.tabs.size && createInitialTab) addTab(session)
-  for (const tab of session.tabs.values()) {
-    if (!tab.view && (!tab.state.url || isHomeUrl(tab.state.url))) {
-      if (!tab.state.url) {
-        tab.state = { ...tab.state, title: 'Nueva pestaña', url: HOME_URL }
-        persistSession(session)
-      }
-      const view = createView(session, tab)
-      view.setVisible(tab.state.id === session.activeTabId)
-      void view.webContents.loadURL(HOME_URL).catch((error: unknown) => {
-        console.error('No se pudo restaurar la página principal:', error)
-        updateTab(session, tab, { loading: false })
-      })
+  const activeTab = session.tabs.get(session.activeTabId) ?? [...session.tabs.values()][0]
+  if (activeTab) {
+    if (!session.activeTabId) session.activeTabId = activeTab.state.id
+    if (!activeTab.state.url) {
+      activeTab.state = { ...activeTab.state, title: 'Nueva pestaña', url: HOME_URL }
+      persistSession(session)
     }
+    const activeView = createView(session, activeTab)
+    activeView.setVisible(true)
+    const activeUrl = isHomeUrl(activeTab.state.url) ? HOME_URL : activeTab.state.url
+    void activeView.webContents.loadURL(activeUrl).catch((error: unknown) => {
+      console.error('No se pudo restaurar la pestaña activa:', error)
+      updateTab(session, activeTab, { loading: false })
+    })
   }
   void restorePersistentYoutube(session).catch((error: unknown) =>
     console.error('No se pudo restaurar el video de YouTube persistente:', error)
@@ -3027,7 +2965,7 @@ ipcMain.handle('history:set-interaction-tracking', async (event, enabled: boolea
     for (const tab of browserSession.tabs.values()) {
       const contents = tab.view?.webContents
       if (contents && !contents.isDestroyed() && isHttpUrl(contents.getURL())) {
-        installPageInteractionTracking(contents, enabled)
+        installPageInteractionTracking(contents)
       }
     }
   }
@@ -3375,20 +3313,32 @@ ipcMain.handle(
   }
 )
 
-ipcMain.handle('browser:activate-tab', async (event, tabId: string): Promise<void> => {
+ipcMain.handle('browser:activate-tab', (event, tabId: string): void => {
   const session = getSession(event.sender.id)
   const tab = session.tabs.get(tabId)
   if (!tab) return
-  if (tab.view?.webContents.isDestroyed()) tab.view = undefined
-  if (!tab.view && tab.state.url) {
-    await navigate(session, tabId, tab.state.url)
-    return
-  }
+
   setActiveTab(session, tabId)
+  updateSessionTabVisibility(session)
   refreshPersistentYoutubePlayback(session)
   broadcastHomeTabPlaybackActivity(session)
-  tab.view?.setBounds(session.viewport)
   persistSession(session)
+
+  if (tab.view?.webContents.isDestroyed()) tab.view = undefined
+  if (!tab.view && tab.state.url) {
+    const view = createView(session, tab)
+    view.setBounds(session.viewport)
+    view.setVisible(true)
+    tab.restoringTimelineNavigation = true
+    void view.webContents.loadURL(tab.state.url).catch((error: unknown) => {
+      console.error('No se pudo cargar la pestaña restaurada:', error)
+      tab.restoringTimelineNavigation = false
+      updateTab(session, tab, { loading: false })
+    })
+  } else {
+    tab.view?.setBounds(session.viewport)
+    tab.view?.setVisible(true)
+  }
 })
 
 ipcMain.handle('browser:close-tab', async (event, tabId: string) => {

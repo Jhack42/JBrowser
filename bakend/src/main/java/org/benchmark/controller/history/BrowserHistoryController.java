@@ -149,9 +149,10 @@ public class BrowserHistoryController {
 
         @SuppressWarnings("unchecked")
         List<Object[]> rows = entityManager.createNativeQuery("""
-                SELECT e.client_event_id, s.id, e.tab_id, e.event_type, e.interaction_type, e.target_type,
+                SELECT e.client_event_id, s.id, bt.client_tab_id, e.event_type, e.interaction_type, e.target_type,
                        e.page_url, e.page_title, e.destination_url, e.occurred_at,
-                       bt.sort_order, bt.current_title
+                       COALESCE(e.tab_sort_order, bt.sort_order),
+                       COALESCE(e.tab_title, bt.current_title)
                 FROM browser_activity_events e
                 JOIN browser_sessions s ON s.id = e.browser_session_id
                 JOIN user_devices d ON d.id = s.device_id
@@ -371,10 +372,10 @@ public class BrowserHistoryController {
         entityManager.createNativeQuery("""
                 INSERT INTO browser_activity_events
                     (browser_session_id, sequence_number, client_event_id, window_id, tab_id,
-                     navigation_entry_id, event_type, interaction_type, target_type, page_url,
+                     tab_sort_order, tab_title, navigation_entry_id, event_type, interaction_type, target_type, page_url,
                      page_title, destination_url, occurred_at, timezone_id, utc_offset_minutes)
-                VALUES (:sessionId, :sequence, :eventId, :windowId, :tabId, :navigationEntryId,
-                        :eventType, :interactionType, :targetType, :pageUrl, :pageTitle,
+                VALUES (:sessionId, :sequence, :eventId, :windowId, :tabId, :tabSortOrder, :tabTitle,
+                        :navigationEntryId, :eventType, :interactionType, :targetType, :pageUrl, :pageTitle,
                         :destinationUrl, :occurredAt, :timezone, :offset)
                 ON CONFLICT (browser_session_id, client_event_id) DO NOTHING
                 """)
@@ -383,6 +384,10 @@ public class BrowserHistoryController {
                 .setParameter("eventId", eventId)
                 .setParameter("windowId", windowId)
                 .setParameter("tabId", tabId)
+                .setParameter("tabSortOrder", request.tabSortOrder())
+                .setParameter("tabTitle", bounded(request.tabTitle() == null
+                        ? request.pageTitle()
+                        : request.tabTitle(), 1000))
                 .setParameter("navigationEntryId", navigationEntryId)
                 .setParameter("eventType", request.eventType())
                 .setParameter("interactionType", interactionEvent ? request.interactionType() : null)

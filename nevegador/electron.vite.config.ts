@@ -3,6 +3,8 @@ import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+const rendererPort = Number(process.env.JBROWSER_VITE_PORT || 5173)
+
 export default defineConfig({
   main: {},
   preload: {
@@ -20,9 +22,9 @@ export default defineConfig({
   },
   renderer: {
     server: {
-      port: 5173,
-      strictPort: true,
-      hmr: { protocol: 'ws', host: 'localhost', clientPort: 5173 }
+      port: Number.isInteger(rendererPort) && rendererPort > 0 ? rendererPort : 5173,
+      strictPort: false,
+      hmr: { protocol: 'ws', host: 'localhost' }
     },
     optimizeDeps: {
       include: ['react', 'react-dom/client', '@xyflow/react'],

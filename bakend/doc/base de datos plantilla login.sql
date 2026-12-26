@@ -335,12 +335,26 @@ CREATE TABLE IF NOT EXISTS browser_tabs (
     CONSTRAINT ck_browser_tabs_sort_order CHECK (sort_order >= 0)
 );
 
+-- Identidad estable de la pestaña dentro de una ventana/sesion:
+-- client_tab_id identifica la pestaña y browser_tabs agrupa todas sus navegaciones.
+COMMENT ON COLUMN browser_tabs.client_tab_id IS
+    'Identificador estable de la pestana enviado por Electron; varias navegaciones usan el mismo ID.';
+COMMENT ON COLUMN browser_tabs.sort_order IS
+    'Posicion horizontal de la pestana en la barra al registrar la actividad.';
+COMMENT ON COLUMN browser_tabs.current_title IS
+    'Titulo actualizado de la pestana para encabezar su columna en la linea temporal.';
+
 CREATE INDEX IF NOT EXISTS idx_browser_tabs_window_order
     ON browser_tabs(window_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_browser_tabs_client_identity
+    ON browser_tabs(window_id, client_tab_id);
 CREATE INDEX IF NOT EXISTS idx_browser_tabs_session_recent
     ON browser_tabs(browser_session_id, last_activated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_browser_tabs_open
     ON browser_tabs(window_id) WHERE closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_browser_tabs_closed_timeline
+    ON browser_tabs(browser_session_id, window_id, closed_at DESC)
+    WHERE closed_at IS NOT NULL;
 
 -- La membresia vincula una pestana concreta a un grupo de la cuenta.
 -- La cadena de claves foraneas garantiza que pestana, sesion, espacio y grupo coincidan.
@@ -422,6 +436,8 @@ CREATE TABLE IF NOT EXISTS browser_activity_events (
     client_event_id UUID NOT NULL,
     window_id UUID REFERENCES browser_windows(id) ON DELETE CASCADE,
     tab_id UUID REFERENCES browser_tabs(id) ON DELETE CASCADE,
+    tab_sort_order INTEGER CHECK (tab_sort_order IS NULL OR tab_sort_order >= 0),
+    tab_title VARCHAR(1000),
     navigation_entry_id UUID REFERENCES browser_navigation_entries(id) ON DELETE SET NULL,
     event_type VARCHAR(32) NOT NULL CHECK (event_type IN (
         'session_started', 'session_ended', 'window_focused', 'window_blurred',
@@ -456,6 +472,25 @@ CREATE TABLE IF NOT EXISTS browser_activity_events (
     )
 );
 
+-- Migracion idempotente para bases creadas antes de guardar el contexto historico de la pestana.
+ALTER TABLE browser_activity_events
+    ADD COLUMN IF NOT EXISTS tab_sort_order INTEGER;
+ALTER TABLE browser_activity_events
+    ADD COLUMN IF NOT EXISTS tab_title VARCHAR(1000);
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'ck_browser_activity_tab_sort_order'
+          AND conrelid = 'browser_activity_events'::regclass
+    ) THEN
+        ALTER TABLE browser_activity_events
+            ADD CONSTRAINT ck_browser_activity_tab_sort_order
+            CHECK (tab_sort_order IS NULL OR tab_sort_order >= 0);
+    END IF;
+END $$;
+
 CREATE INDEX IF NOT EXISTS idx_browser_activity_session_timeline
     ON browser_activity_events(browser_session_id, occurred_at, sequence_number);
 CREATE INDEX IF NOT EXISTS idx_browser_activity_session_tab_navigation
@@ -466,9 +501,12 @@ CREATE INDEX IF NOT EXISTS idx_browser_activity_tab_timeline
     WHERE tab_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_browser_activity_type_timeline
     ON browser_activity_events(browser_session_id, event_type, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_browser_activity_tab_lifecycle
+    ON browser_activity_events(browser_session_id, tab_id, event_type, occurred_at)
+    WHERE event_type IN ('tab_opened', 'tab_closed');
 
 COMMENT ON TABLE browser_navigation_entries IS
-    'Recorrido cronologico de cada pestana; previous_entry_id enlaza la visita anterior de esa pestana.';
+    'Recorrido cronologico de cada pestana; tab_id es la entidad estable y previous_entry_id enlaza la visita anterior.';
 COMMENT ON TABLE browser_activity_events IS
     'Linea temporal de la ejecucion del navegador: inicio/cierre, navegaciones, cambios entre pestanas y actividad permitida.';
 COMMENT ON COLUMN browser_sessions.last_event_sequence IS
@@ -485,6 +523,10 @@ COMMENT ON COLUMN browser_activity_events.timezone_id IS
     'Zona IANA del dispositivo en el momento de la actividad.';
 COMMENT ON COLUMN browser_activity_events.utc_offset_minutes IS
     'Desfase horario local efectivo en el momento de la actividad.';
+COMMENT ON COLUMN browser_activity_events.tab_sort_order IS
+    'Instantanea del orden de la pestana al ocurrir el evento.';
+COMMENT ON COLUMN browser_activity_events.tab_title IS
+    'Instantanea del titulo de la pestana al ocurrir el evento.';
 
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
     id BIGSERIAL PRIMARY KEY,

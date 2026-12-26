@@ -1,0 +1,112 @@
+package com.example.myapplication.browser.engine
+
+import android.content.Intent
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.DownloadListener
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebView
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.myapplication.browser.model.BrowserTab
+
+/** Each tab owns its Android System WebView, keeping page state when users switch tabs. */
+@Composable
+fun BrowserEngine(
+    tabs: List<BrowserTab>,
+    activeTabId: Long,
+    javaScriptEnabled: Boolean,
+    onPageState: (Long, String?, String?, Int, Boolean, Boolean, Boolean) -> Unit,
+    onDownload: (String, String?, String?, String?) -> Unit,
+    onWebViewReady: (Long, WebView?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier) {
+        tabs.forEach { tab ->
+            key(tab.id) {
+                SystemWebView(tab, tab.id == activeTabId, javaScriptEnabled, onPageState, onDownload, onWebViewReady)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SystemWebView(
+    tab: BrowserTab,
+    visible: Boolean,
+    javaScriptEnabled: Boolean,
+    onPageState: (Long, String?, String?, Int, Boolean, Boolean, Boolean) -> Unit,
+    onDownload: (String, String?, String?, String?) -> Unit,
+    onWebViewReady: (Long, WebView?) -> Unit
+) {
+    val latestPageState = rememberUpdatedState(onPageState)
+    val latestDownload = rememberUpdatedState(onDownload)
+    val latestWebViewReady = rememberUpdatedState(onWebViewReady)
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context ->
+            WebView(context).apply {
+                settings.javaScriptEnabled = javaScriptEnabled
+                settings.domStorageEnabled = true
+                settings.databaseEnabled = true
+                settings.loadsImagesAutomatically = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.setGeolocationEnabled(false)
+                settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        val scheme = request.url.scheme.orEmpty().lowercase()
+                        if (scheme == "http" || scheme == "https") return false
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                        return true
+                    }
+
+                    override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                        latestPageState.value(tab.id, url, view.title, 0, true, view.canGoBack(), view.canGoForward())
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        latestPageState.value(tab.id, url, view.title, 100, false, view.canGoBack(), view.canGoForward())
+                    }
+                }
+                webChromeClient = object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView, newProgress: Int) {
+                        latestPageState.value(tab.id, view.url, view.title, newProgress, newProgress < 100, view.canGoBack(), view.canGoForward())
+                    }
+
+                    override fun onReceivedTitle(view: WebView, title: String?) {
+                        latestPageState.value(tab.id, view.url, title, view.progress, view.progress < 100, view.canGoBack(), view.canGoForward())
+                    }
+                }
+                setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                    latestDownload.value(url, userAgent, contentDisposition, mimeType)
+                })
+                latestWebViewReady.value(tab.id, this)
+            }
+        },
+        update = { webView ->
+            webView.settings.javaScriptEnabled = javaScriptEnabled
+            webView.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+            val destination = tab.url
+            if (visible && destination.startsWith("http") && webView.url != destination) webView.loadUrl(destination)
+        },
+        onRelease = { webView ->
+            latestWebViewReady.value(tab.id, null)
+            webView.stopLoading()
+            webView.webViewClient = WebViewClient()
+            webView.webChromeClient = WebChromeClient()
+            webView.destroy()
+        }
+    )
+}

@@ -83,21 +83,23 @@ interface HistoryTabLifecycleNodeData extends Record<string, unknown> {
   label: string
   tabId: string
   state: 'opened' | 'closed'
+  redirectedToLabel?: string
+  sourcePosition: Position
+  targetPosition: Position
 }
 
 interface HistoryTabLaneNodeData extends Record<string, unknown> {
-  vertical: boolean
+  points: { x: number; y: number }[]
   opened: boolean
   closed: boolean
-  startOffset: number
-  endOffset: number
-  reverse: boolean
-  height?: number
-  width?: number
-  openingY?: number
-  closingY?: number
-  startX?: number
-  endX?: number
+  vertical: boolean
+}
+
+interface HistoryTabGridNodeData extends Record<string, unknown> {
+  vertical: boolean
+  length: number
+  count: number
+  segments: { points: { x: number; y: number }[] }[]
 }
 
 type HistoryFlowNode = Node<HistoryFlowNodeData, 'history-event'>
@@ -105,12 +107,14 @@ type HistoryDayNode = Node<HistoryDayNodeData, 'history-day'>
 type HistorySessionBoundaryNode = Node<HistorySessionBoundaryNodeData, 'history-session-boundary'>
 type HistoryTabLifecycleNode = Node<HistoryTabLifecycleNodeData, 'history-tab-lifecycle'>
 type HistoryTabLaneNode = Node<HistoryTabLaneNodeData, 'history-tab-lane'>
+type HistoryTabGridNode = Node<HistoryTabGridNodeData, 'history-tab-grid'>
 type TimelineNode =
   | HistoryFlowNode
   | HistoryDayNode
   | HistorySessionBoundaryNode
   | HistoryTabLifecycleNode
   | HistoryTabLaneNode
+  | HistoryTabGridNode
 type TimelineDirection = 'TB' | 'BT' | 'LR' | 'RL'
 
 function isSessionBoundaryEvent(event: BrowserActivityEvent): boolean {
@@ -219,119 +223,130 @@ function HistoryTabLifecycleNodeView({
       title={data.tabId}
       aria-label={`${opened ? 'Pestaña abierta' : 'Pestaña cerrada'}: ${data.label}, ${time}`}
     >
+      <Handle position={data.targetPosition} type="target" />
       <span aria-hidden="true" className="history-tab-lifecycle__icon">
         {opened ? '+' : '\u00d7'}
       </span>
       <span className="history-tab-lifecycle__copy">
         <span>{opened ? 'Nace la pestaña' : 'Se cerró la pestaña'}</span>
         <strong>{data.label}</strong>
+        {!opened && data.redirectedToLabel && (
+          <small className="text-[8px] text-[#ffb1bf]">Redirige a: {data.redirectedToLabel}</small>
+        )}
       </span>
       <time>{time}</time>
+      <Handle position={data.sourcePosition} type="source" />
     </div>
   )
 }
 
-function HistoryTabLaneNodeView({ data }: NodeProps<HistoryTabLaneNode>): React.JSX.Element {
-  if (data.vertical) {
-    const height = Math.max(data.height ?? 180, 180)
-    const yStart = data.openingY ?? (data.reverse ? height : 0)
-    const yEnd = data.closingY ?? (data.reverse ? 0 : height)
-    const openingTip = data.reverse ? yStart - 42 : yStart + 42
-    const closingTip = data.reverse ? yEnd + 42 : yEnd - 42
-    return (
-      <svg
-        aria-label="Vida de la pestaña"
-        className="history-tab-lane-svg"
-        width="238"
-        height={height}
-      >
-        {data.opened && (
-          <>
-            <path
-              d={`M 119 ${yStart} L 82 ${openingTip}`}
-              fill="none"
-              stroke="#72d8ff"
-              strokeLinecap="round"
-              strokeWidth="3"
-            />
-            <path
-              d={`M 119 ${yStart} L 156 ${openingTip}`}
-              fill="none"
-              stroke="#72d8ff"
-              strokeLinecap="round"
-              strokeWidth="3"
-            />
-            <path
-              d={`M 82 ${openingTip} L 82 ${yEnd}`}
-              fill="none"
-              stroke="#72d8ff"
-              strokeLinecap="round"
-              strokeWidth="3"
-            />
-            <path
-              d={`M 156 ${openingTip} L 156 ${yEnd}`}
-              fill="none"
-              stroke="#72d8ff"
-              strokeLinecap="round"
-              strokeWidth="3"
-            />
-          </>
-        )}
-        {!data.opened && (
-          <>
-            <path
-              d={`M 82 0 L 82 ${height}`}
-              fill="none"
-              stroke="#72d8ff"
-              strokeLinecap="round"
-              strokeWidth="3"
-            />
-            <path
-              d={`M 156 0 L 156 ${height}`}
-              fill="none"
-              stroke="#72d8ff"
-              strokeLinecap="round"
-              strokeWidth="3"
-            />
-          </>
-        )}
-        {data.closed && (
-          <>
-            <path
-              d={`M 82 ${closingTip} L 119 ${yEnd}`}
-              fill="none"
-              stroke="#72d8ff"
-              strokeLinecap="round"
-              strokeWidth="3"
-            />
-            <path
-              d={`M 156 ${closingTip} L 119 ${yEnd}`}
-              fill="none"
-              stroke="#72d8ff"
-              strokeLinecap="round"
-              strokeWidth="3"
-            />
-          </>
-        )}
-      </svg>
-    )
-  }
+function HistoryTabGridNodeView({ data }: NodeProps<HistoryTabGridNode>): React.JSX.Element {
+  const allPoints = data.segments.flatMap((segment) => segment.points)
+  if (allPoints.length === 0) return <div aria-hidden="true" />
+  const xs = allPoints.map((point) => point.x)
+  const ys = allPoints.map((point) => point.y)
+  const minX = Math.min(...xs)
+  const maxX = Math.max(...xs)
+  const minY = Math.min(...ys)
+  const maxY = Math.max(...ys)
+  const padding = 8
+  const width = Math.max(maxX - minX + padding * 2, data.vertical ? 238 : data.length)
+  const height = Math.max(maxY - minY + padding * 2, data.vertical ? data.length : 170)
 
-  const length = Math.max(data.width ?? 180, 180)
   return (
     <svg
-      aria-label="Vida de la pestaña"
+      aria-hidden="true"
+      className="history-tab-grid-svg"
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+    >
+      {data.segments.map((segment, segmentIndex) =>
+        segment.points.length >= 2 ? (
+          <path
+            key={segmentIndex}
+            d={segment.points.reduce((path, point, pointIndex) => {
+              const localX = point.x - minX + padding
+              const localY = point.y - minY + padding
+              if (pointIndex === 0) return `M ${localX} ${localY}`
+              const previous = segment.points[pointIndex - 1]
+              const previousX = previous.x - minX + padding
+              const previousY = previous.y - minY + padding
+              if (data.vertical) {
+                const bendY = (previousY + localY) / 2
+                return `${path} L ${previousX} ${bendY} L ${localX} ${bendY} L ${localX} ${localY}`
+              }
+              const bendX = (previousX + localX) / 2
+              return `${path} L ${bendX} ${previousY} L ${bendX} ${localY} L ${localX} ${localY}`
+            }, '')}
+            fill="none"
+            vectorEffect="non-scaling-stroke"
+          />
+        ) : null
+      )}
+    </svg>
+  )
+}
+
+function HistoryTabLaneNodeView({ data }: NodeProps<HistoryTabLaneNode>): React.JSX.Element {
+  if (data.points.length < 2) return <div aria-hidden="true" />
+
+  const xs = data.points.map((point) => point.x)
+  const ys = data.points.map((point) => point.y)
+  const minX = Math.min(...xs)
+  const maxX = Math.max(...xs)
+  const minY = Math.min(...ys)
+  const maxY = Math.max(...ys)
+  const padding = 22
+  const width = Math.max(maxX - minX + padding * 2, 44)
+  const height = Math.max(maxY - minY + padding * 2, 44)
+  const localPoints = data.points.map((point) => ({
+    x: point.x - minX + padding,
+    y: point.y - minY + padding
+  }))
+
+  let path = `M ${localPoints[0].x} ${localPoints[0].y}`
+  for (let index = 1; index < localPoints.length; index += 1) {
+    const previous = localPoints[index - 1]
+    const next = localPoints[index]
+    if (Math.abs(next.x - previous.x) < 1) {
+      path += ` L ${next.x} ${next.y}`
+    } else if (Math.abs(next.y - previous.y) < 1) {
+      path += ` L ${next.x} ${next.y}`
+    } else if (data.vertical) {
+      const bendY = (previous.y + next.y) / 2
+      path += ` L ${previous.x} ${bendY} L ${next.x} ${bendY} L ${next.x} ${next.y}`
+    } else {
+      const bendX = (previous.x + next.x) / 2
+      path += ` L ${bendX} ${previous.y} L ${bendX} ${next.y} L ${next.x} ${next.y}`
+    }
+  }
+
+  const first = localPoints[0]
+  const last = localPoints.at(-1)
+
+  return (
+    <svg
+      aria-label="Ruta de vida de la pestaña"
       className="history-tab-lane-svg"
-      width={length}
-      height="190"
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
     >
       <path
-        d={`M ${data.reverse ? length : 0} 95 L ${data.reverse ? 0 : length} 95`}
+        d={path}
         fill="none"
         stroke="#72d8ff"
         strokeLinecap="round"
+        strokeLinejoin="round"
         strokeWidth="3"
       />
+      {data.opened && (
+        <circle cx={first.x} cy={first.y} r="7" fill="#183633" stroke="#72d8b7" strokeWidth="3" />
+      )}
+      {data.closed && last && (
+        <circle cx={last.x} cy={last.y} r="7" fill="#39232b" stroke="#e58ba0" strokeWidth="3" />
+      )}
     </svg>
   )
 }
@@ -341,7 +356,8 @@ const historyNodeTypes = {
   'history-day': HistoryFlowDayNode,
   'history-session-boundary': HistorySessionBoundaryNodeView,
   'history-tab-lifecycle': HistoryTabLifecycleNodeView,
-  'history-tab-lane': HistoryTabLaneNodeView
+  'history-tab-lane': HistoryTabLaneNodeView,
+  'history-tab-grid': HistoryTabGridNodeView
 }
 
 const timelineDirections: { value: TimelineDirection; label: string }[] = [
@@ -618,6 +634,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
     const laneIndexAtEvent = new Map<string, number>()
     const laneCountAtEvent = new Map<string, number>()
     const sessionEndedAt = new Map<string, number>()
+    const gridBoundaryAtEvent = new Map<string, { pair: string; x: number; y: number }[]>()
 
     for (const event of visibleTimeline) {
       if (event.type === 'session_ended') {
@@ -631,6 +648,35 @@ export default function BrowserHistoryPage(): React.JSX.Element {
     const usableTimeline = visibleTimeline.filter((event) => {
       const endedAt = sessionEndedAt.get(event.sessionId)
       return endedAt === undefined || event.occurredAt <= endedAt
+    })
+    const startupOpenIds = new Set<string>()
+    for (const event of usableTimeline) {
+      if (event.type !== 'tab_opened') continue
+      const sessionEvents = usableTimeline.filter(
+        (candidate) =>
+          candidate.sessionId === event.sessionId &&
+          candidate.type === 'tab_opened' &&
+          candidate.occurredAt >= event.occurredAt - 2_000 &&
+          candidate.occurredAt <= event.occurredAt + 2_000
+      )
+      if (sessionEvents.length >= 2) {
+        sessionEvents.forEach((candidate) => startupOpenIds.add(candidate.id))
+      }
+    }
+    const closeRedirectTargets = new Map<string, BrowserActivityEvent>()
+    usableTimeline.forEach((event, eventIndex) => {
+      if (event.type !== 'tab_closed') return
+      const redirectedEvent = usableTimeline
+        .slice(eventIndex + 1)
+        .find(
+          (candidate) =>
+            candidate.tabId !== null &&
+            candidate.tabId !== event.tabId &&
+            candidate.type === 'tab_activated'
+        )
+      if (redirectedEvent) {
+        closeRedirectTargets.set(event.id, redirectedEvent)
+      }
     })
 
     usableTimeline.forEach((event, firstSeen) => {
@@ -671,15 +717,49 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       }
 
       const laneIndex = activeTabs.indexOf(tabId)
-      const centeredLaneIndex = laneIndex >= 0 ? laneIndex - (activeTabs.length - 1) / 2 : 0
+      const centeredLaneIndex = laneIndex >= 0 ? laneIndex : 0
       const laneCenterX = 119 + centeredLaneIndex * 290
       laneAtEvent.set(event.id, laneCenterX)
       laneIndexAtEvent.set(event.id, laneIndex >= 0 ? laneIndex : 0)
       laneCountAtEvent.set(event.id, activeTabs.length)
       if (event.type === 'tab_closed') {
+        const closeBoundaries: { pair: string; x: number; y: number }[] = []
+        for (let activeIndex = 1; activeIndex < activeTabs.length; activeIndex += 1) {
+          const leftTabId = activeTabs[activeIndex - 1]
+          const rightTabId = activeTabs[activeIndex]
+          const pair = [leftTabId, rightTabId].sort().join('::')
+          const activeCount = activeTabs.length
+          const leftCenter = 119 + (activeIndex - 1 - (activeCount - 1) / 2) * 290
+          const rightCenter = 119 + (activeIndex - (activeCount - 1) / 2) * 290
+          const leftHorizontal = 95 + (activeIndex - 1 - (activeCount - 1) / 2) * 190
+          const rightHorizontal = 95 + (activeIndex - (activeCount - 1) / 2) * 190
+          closeBoundaries.push({
+            pair,
+            x: (leftCenter + rightCenter) / 2,
+            y: (leftHorizontal + rightHorizontal) / 2
+          })
+        }
         const closedIndex = activeTabs.indexOf(tabId)
         if (closedIndex >= 0) activeTabs.splice(closedIndex, 1)
+        gridBoundaryAtEvent.set(`${event.id}:before-close`, closeBoundaries)
       }
+      const boundaries: { pair: string; x: number; y: number }[] = []
+      for (let activeIndex = 1; activeIndex < activeTabs.length; activeIndex += 1) {
+        const leftTabId = activeTabs[activeIndex - 1]
+        const rightTabId = activeTabs[activeIndex]
+        const pair = [leftTabId, rightTabId].sort().join('::')
+        const activeCount = activeTabs.length
+        const leftCenter = 119 + (activeIndex - 1 - (activeCount - 1) / 2) * 290
+        const rightCenter = 119 + (activeIndex - (activeCount - 1) / 2) * 290
+        const leftHorizontal = 95 + (activeIndex - 1 - (activeCount - 1) / 2) * 190
+        const rightHorizontal = 95 + (activeIndex - (activeCount - 1) / 2) * 190
+        boundaries.push({
+          pair,
+          x: (leftCenter + rightCenter) / 2,
+          y: (leftHorizontal + rightHorizontal) / 2
+        })
+      }
+      gridBoundaryAtEvent.set(event.id, boundaries)
     })
     const orderedLaneIds = [...laneMeta.entries()]
       .sort(
@@ -689,6 +769,17 @@ export default function BrowserHistoryPage(): React.JSX.Element {
           tabIdA.localeCompare(tabIdB)
       )
       .map(([tabId]) => tabId)
+    const stableLaneCount = Math.max(orderedLaneIds.length, 1)
+    for (const event of usableTimeline) {
+      if (!event.tabId || isSessionBoundaryEvent(event)) continue
+      const laneIndex = orderedLaneIds.indexOf(event.tabId)
+      const stableLaneIndex = laneIndex >= 0 ? laneIndex : 0
+      const centeredLaneIndex = stableLaneIndex - (stableLaneCount - 1) / 2
+      laneAtEvent.set(event.id, 119 + centeredLaneIndex * 290)
+      laneIndexAtEvent.set(event.id, stableLaneIndex)
+      laneCountAtEvent.set(event.id, stableLaneCount)
+    }
+
     const eventsByDay = new Map<string, BrowserActivityEvent[]>()
     for (const event of visibleTimeline) {
       const date = new Date(event.occurredAt)
@@ -743,8 +834,12 @@ export default function BrowserHistoryPage(): React.JSX.Element {
 
       const headerSpace = vertical ? 60 : 280
       const eventStep = vertical ? 168 : 300
+      const startupAnchorEvent = dayEvents.find((event) => startupOpenIds.has(event.id))
+      const startupAnchorIndex = startupAnchorEvent ? dayEvents.indexOf(startupAnchorEvent) : -1
       dayEvents.forEach((event, index) => {
-        const timeOffset = mainOffset + headerSpace + index * eventStep
+        const isStartupOpen = startupOpenIds.has(event.id)
+        const timelineIndex = isStartupOpen && startupAnchorIndex >= 0 ? startupAnchorIndex : index
+        const timeOffset = mainOffset + headerSpace + timelineIndex * eventStep
         if (isSessionBoundaryEvent(event)) {
           const boundaryWidth = vertical ? headerWidth : 36
           const boundaryHeight = vertical ? 36 : headerHeight
@@ -789,7 +884,14 @@ export default function BrowserHistoryPage(): React.JSX.Element {
                 laneMeta.get(event.tabId ?? '')?.title ??
                 `Pestaña ${event.tabId?.slice(0, 8) ?? ''}`,
               tabId: event.tabId ?? '',
-              state: event.type === 'tab_opened' ? 'opened' : 'closed'
+              state: event.type === 'tab_opened' ? 'opened' : 'closed',
+              redirectedToLabel:
+                event.type === 'tab_closed'
+                  ? (laneMeta.get(closeRedirectTargets.get(event.id)?.tabId ?? '')?.title ??
+                    closeRedirectTargets.get(event.id)?.tabId?.slice(0, 8))
+                  : undefined,
+              sourcePosition,
+              targetPosition
             }
           })
           return
@@ -824,81 +926,122 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       mainOffset += headerSpace + dayEvents.length * eventStep + 28
     }
 
-    orderedLaneIds.forEach((tabId, lane) => {
-      const openedEvent = usableTimeline.find(
-        (event) => event.tabId === tabId && event.type === 'tab_opened'
-      )
-      const closedEvent = usableTimeline.find(
-        (event) => event.tabId === tabId && event.type === 'tab_closed'
-      )
-      const startOffset = openedEvent ? (laneAtEvent.get(openedEvent.id) ?? lane) : lane
-      const endOffset = closedEvent ? (laneAtEvent.get(closedEvent.id) ?? lane) : lane
-      if (vertical) {
-        const absoluteOpeningY = openedEvent ? eventPositionY.get(openedEvent.id) : undefined
-        const absoluteClosingY = closedEvent ? eventPositionY.get(closedEvent.id) : undefined
-        const openingY = absoluteOpeningY ?? 0
-        const closingY = absoluteClosingY ?? mainOffset
-        const segmentTop = Math.min(openingY, closingY)
-        const segmentHeight = Math.max(Math.abs(closingY - openingY), 180)
-        const openingCenterX = openedEvent ? laneAtEvent.get(openedEvent.id) : 119 + lane * 290
-        const segmentPositionX = (openingCenterX ?? 119) - 119
-        nodes.push({
-          id: `tab-lane:${tabId}`,
-          type: 'history-tab-lane',
-          position: {
-            x: segmentPositionX,
-            y: segmentTop
-          },
-          style: {
-            width: 238,
-            height: segmentHeight,
-            zIndex: 20
-          },
-          data: {
-            vertical: true,
-            opened: Boolean(openedEvent),
-            closed: Boolean(closedEvent),
-            startOffset,
-            endOffset,
-            reverse,
-            height: segmentHeight,
-            openingY: openingY - segmentTop,
-            closingY: closingY - segmentTop
+    if (laneCount > 1) {
+      const segmentsByPair = new Map<string, { x: number; y: number }[]>()
+      for (const event of usableTimeline) {
+        if (!eventPositionY.has(event.id) || isSessionBoundaryEvent(event)) continue
+        const eventY =
+          (eventPositionY.get(event.id) ?? 0) +
+          (event.type === 'tab_opened' || event.type === 'tab_closed' ? 22 : 80)
+        const boundariesForEvent = [
+          ...(gridBoundaryAtEvent.get(`${event.id}:before-close`) ?? []),
+          ...(gridBoundaryAtEvent.get(event.id) ?? [])
+        ]
+        for (const boundary of boundariesForEvent) {
+          const point = vertical
+            ? { x: boundary.x, y: eventY }
+            : { x: eventPositionX.get(event.id) ?? 0, y: boundary.y }
+          const points = segmentsByPair.get(boundary.pair) ?? []
+          const previous = points.at(-1)
+          if (
+            !previous ||
+            Math.abs(previous.x - point.x) >= 1 ||
+            Math.abs(previous.y - point.y) >= 1
+          ) {
+            points.push(point)
           }
-        })
-      } else {
-        const absoluteOpeningX = openedEvent ? eventPositionX.get(openedEvent.id) : undefined
-        const absoluteClosingX = closedEvent ? eventPositionX.get(closedEvent.id) : undefined
-        const openingX = absoluteOpeningX ?? 0
-        const closingX = absoluteClosingX ?? mainOffset
-        const segmentLeft = Math.min(openingX, closingX)
-        const segmentWidth = Math.max(Math.abs(closingX - openingX), 180)
+          segmentsByPair.set(boundary.pair, points)
+        }
+      }
+      const segments = [...segmentsByPair.values()]
+        .filter((points) => points.length >= 2)
+        .map((points) => ({ points }))
+      if (segments.length > 0) {
+        const allPoints = segments.flatMap((segment) => segment.points)
+        const xs = allPoints.map((point) => point.x)
+        const ys = allPoints.map((point) => point.y)
+        const minX = Math.min(...xs)
+        const maxX = Math.max(...xs)
+        const minY = Math.min(...ys)
+        const maxY = Math.max(...ys)
         nodes.push({
-          id: `tab-lane:${tabId}`,
-          type: 'history-tab-lane',
-          position: {
-            x: reverse ? -segmentLeft - segmentWidth : segmentLeft,
-            y: lane * 190 + 15
-          },
+          id: 'tab-grid',
+          type: 'history-tab-grid',
+          position: { x: minX - 8, y: minY - 8 },
           style: {
-            width: segmentWidth,
-            height: 190,
-            zIndex: 20
+            width: Math.max(maxX - minX + 16, 238),
+            height: Math.max(maxY - minY + 16, 44),
+            zIndex: 5,
+            pointerEvents: 'none'
           },
-          data: {
-            vertical: false,
-            opened: Boolean(openedEvent),
-            closed: Boolean(closedEvent),
-            startOffset,
-            endOffset,
-            reverse,
-            width: segmentWidth
-          }
+          data: { vertical, length: mainOffset, count: laneCount, segments }
         })
       }
+    }
+
+    orderedLaneIds.forEach((tabId) => {
+      const tabEvents = usableTimeline.filter(
+        (event) =>
+          event.tabId === tabId && eventPositionX.has(event.id) && eventPositionY.has(event.id)
+      )
+      const points = tabEvents
+        .map((event) => ({
+          x: eventPositionX.get(event.id) ?? 119,
+          y:
+            (eventPositionY.get(event.id) ?? 0) +
+            (event.type === 'tab_opened' || event.type === 'tab_closed' ? 22 : 80)
+        }))
+        .filter(
+          (point, index, all) =>
+            index === 0 ||
+            Math.abs(point.x - all[index - 1].x) >= 1 ||
+            Math.abs(point.y - all[index - 1].y) >= 1
+        )
+      if (points.length < 2) return
+
+      const xs = points.map((point) => point.x)
+      const ys = points.map((point) => point.y)
+      const minX = Math.min(...xs)
+      const maxX = Math.max(...xs)
+      const minY = Math.min(...ys)
+      const maxY = Math.max(...ys)
+      if (Math.abs(maxX - minX) < 1) return
+      const padding = 22
+      const opened = tabEvents.some((event) => event.type === 'tab_opened')
+      const closed = tabEvents.some((event) => event.type === 'tab_closed')
+
+      nodes.push({
+        id: `tab-lane:${tabId}`,
+        type: 'history-tab-lane',
+        position: { x: minX - padding, y: minY - padding },
+        style: {
+          width: Math.max(maxX - minX + padding * 2, 44),
+          height: Math.max(maxY - minY + padding * 2, 44),
+          zIndex: 10
+        },
+        data: { points, opened, closed, vertical }
+      })
     })
 
     const edges: Edge[] = []
+    closeRedirectTargets.forEach((targetEvent, closeEventId) => {
+      edges.push({
+        id: `${closeEventId}->${targetEvent.id}:redirect`,
+        source: closeEventId,
+        target: targetEvent.id,
+        type: 'smoothstep',
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: '#ff8da1'
+        },
+        style: {
+          stroke: '#ff8da1',
+          strokeWidth: 2.5,
+          strokeDasharray: '7 5'
+        },
+        zIndex: 40
+      })
+    })
     for (let index = 1; index < usableTimeline.length; index += 1) {
       const event = usableTimeline[index]
       const previousEvent = usableTimeline[index - 1]

@@ -175,47 +175,26 @@
   box-shadow: 0 0 0 2px rgb(229 139 160 / 12%);
 }
 
-.history-tab-lane {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  opacity: 1;
-}
-
-.history-tab-lane--vertical {
-  border-left: 3px solid #72d8ff;
-}
-
-.history-tab-lane--vertical.history-tab-lane--opened {
-  border-top-left-radius: 28px;
-  border-top: 3px solid #72d8ff;
-}
-
-.history-tab-lane--vertical.history-tab-lane--closed {
-  border-bottom-left-radius: 28px;
-  border-bottom: 3px solid #72d8ff;
-}
-
-.history-tab-lane--horizontal {
-  border-top: 3px solid #72d8ff;
-}
-
-.history-tab-lane--horizontal.history-tab-lane--opened {
-  border-top-left-radius: 28px;
-  border-left: 3px solid #72d8ff;
-}
-
-.history-tab-lane--horizontal.history-tab-lane--closed {
-  border-bottom-right-radius: 28px;
-  border-bottom: 3px solid #72d8ff;
-}
-
 .history-tab-lane-svg {
   display: block;
   overflow: visible;
   pointer-events: none;
-  filter: drop-shadow(0 0 2px rgb(114 216 255 / 28%));
+  filter: drop-shadow(0 0 3px rgb(114 216 255 / 20%));
+}
+
+.history-tab-grid-svg {
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0.82;
+}
+
+.history-tab-grid-svg path {
+  fill: none;
+  stroke: #59657a;
+  stroke-width: 1;
+  stroke-dasharray: 7 7;
+  vector-effect: non-scaling-stroke;
 }
 
 .history-flow .react-flow__controls {

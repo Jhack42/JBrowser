@@ -2716,6 +2716,14 @@ function createWindow(
   activeBrowserHistorySession = session
   sessions.set(windowId, session)
   if (startsBrowserHistorySession) recordHistoryActivity(session, 'session_started')
+  if (restoredWindow || restoredState) {
+    for (const tab of session.tabs.values()) {
+      recordHistoryActivity(session, 'tab_opened', tab, {
+        url: tab.state.url,
+        title: tab.state.title
+      })
+    }
+  }
   if (!session.tabs.size && createInitialTab) addTab(session)
   const activeTab = session.tabs.get(session.activeTabId) ?? [...session.tabs.values()][0]
   if (activeTab) {

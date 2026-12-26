@@ -218,6 +218,8 @@ export class BrowserHistoryStore {
       sessionId: input.sessionId,
       windowId: input.windowId,
       tabId: input.tabId ?? null,
+      tabSortOrder: null,
+      tabTitle: input.title ?? null,
       type: input.type,
       interactionType: input.interactionType ?? null,
       targetType: input.targetType ?? null,

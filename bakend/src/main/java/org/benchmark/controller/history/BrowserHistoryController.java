@@ -60,6 +60,8 @@ public class BrowserHistoryController {
             String sessionId,
             String windowId,
             String tabId,
+            Integer tabSortOrder,
+            String tabTitle,
             String eventId,
             String eventType,
             String interactionType,
@@ -148,10 +150,12 @@ public class BrowserHistoryController {
         @SuppressWarnings("unchecked")
         List<Object[]> rows = entityManager.createNativeQuery("""
                 SELECT e.client_event_id, s.id, e.tab_id, e.event_type, e.interaction_type, e.target_type,
-                       e.page_url, e.page_title, e.destination_url, e.occurred_at
+                       e.page_url, e.page_title, e.destination_url, e.occurred_at,
+                       bt.sort_order, bt.current_title
                 FROM browser_activity_events e
                 JOIN browser_sessions s ON s.id = e.browser_session_id
                 JOIN user_devices d ON d.id = s.device_id
+                LEFT JOIN browser_tabs bt ON bt.id = e.tab_id
                 WHERE s.user_id = :userId AND d.installation_id = :installationId
                   AND d.revoked_at IS NULL
                 ORDER BY e.occurred_at DESC, e.sequence_number DESC
@@ -172,6 +176,8 @@ public class BrowserHistoryController {
             event.put("title", row[7]);
             event.put("destinationUrl", row[8]);
             event.put("occurredAt", row[9].toString());
+            event.put("tabSortOrder", row[10] == null ? null : ((Number) row[10]).intValue());
+            event.put("tabTitle", row[11]);
             return event;
         }).toList();
         return Response.ok(Map.of("events", events)).build();
@@ -262,6 +268,29 @@ public class BrowserHistoryController {
                 .setParameter("deviceId", (UUID) device[0])
                 .getSingleResult();
         if (sessionOwned.longValue() != 1) return support.error(403, "La sesión del navegador no pertenece al usuario");
+
+        if (Set.of("session_started", "session_ended").contains(request.eventType())) {
+            Number boundaryCount = (Number) entityManager.createNativeQuery("""
+                    SELECT COUNT(*) FROM browser_activity_events
+                    WHERE browser_session_id = :sessionId AND event_type = :eventType
+                    """)
+                    .setParameter("sessionId", sessionId)
+                    .setParameter("eventType", request.eventType())
+                    .getSingleResult();
+            if (boundaryCount.longValue() > 0) {
+                return Response.ok(Map.of("success", true)).build();
+            }
+        } else {
+            Number endedCount = (Number) entityManager.createNativeQuery("""
+                    SELECT COUNT(*) FROM browser_activity_events
+                    WHERE browser_session_id = :sessionId AND event_type = 'session_ended'
+                    """)
+                    .setParameter("sessionId", sessionId)
+                    .getSingleResult();
+            if (endedCount.longValue() > 0) {
+                return Response.ok(Map.of("success", true)).build();
+            }
+        }
 
         UUID windowId = ensureWindow(sessionId, clientWindowId);
         UUID tabId = clientTabId == null ? null : ensureTab(sessionId, windowId, clientTabId, request);
@@ -444,17 +473,24 @@ public class BrowserHistoryController {
     private UUID ensureTab(UUID sessionId, UUID windowId, UUID clientTabId, HistoryEventRequest request) {
         entityManager.createNativeQuery("""
                 INSERT INTO browser_tabs
-                    (browser_session_id, window_id, client_tab_id, current_url, current_title)
-                VALUES (:sessionId, :windowId, :clientTabId, :url, :title)
+                    (browser_session_id, window_id, client_tab_id, sort_order, current_url, current_title)
+                VALUES (:sessionId, :windowId, :clientTabId, :sortOrder, :url, :title)
                 ON CONFLICT (window_id, client_tab_id) DO UPDATE
                 SET current_url = COALESCE(EXCLUDED.current_url, browser_tabs.current_url),
-                    current_title = COALESCE(EXCLUDED.current_title, browser_tabs.current_title)
+                    current_title = COALESCE(EXCLUDED.current_title, browser_tabs.current_title),
+                    sort_order = CASE
+                        WHEN EXCLUDED.sort_order >= 0 THEN EXCLUDED.sort_order
+                        ELSE browser_tabs.sort_order
+                    END
                 """)
                 .setParameter("sessionId", sessionId)
                 .setParameter("windowId", windowId)
                 .setParameter("clientTabId", clientTabId)
+                .setParameter("sortOrder", request.tabSortOrder() == null ? 0 : request.tabSortOrder())
                 .setParameter("url", bounded(request.pageUrl(), 4096))
-                .setParameter("title", bounded(request.pageTitle(), 1000))
+                .setParameter("title", bounded(request.tabTitle() == null
+                        ? request.pageTitle()
+                        : request.tabTitle(), 1000))
                 .executeUpdate();
         return (UUID) entityManager.createNativeQuery("""
                 SELECT id FROM browser_tabs
@@ -483,6 +519,9 @@ public class BrowserHistoryController {
         }
         int offset = request.utcOffsetMinutes() == null ? 0 : request.utcOffsetMinutes();
         if (offset < -840 || offset > 840) return "La zona horaria del evento no es válida";
+        if (request.tabSortOrder() != null && request.tabSortOrder() < 0) {
+            return "El orden de la pestaña no es válido";
+        }
         if (request.pageUrl() != null && !isWebUrl(request.pageUrl())) return "La URL del evento no es válida";
         if (request.destinationUrl() != null && !isWebUrl(request.destinationUrl())) {
             return "El destino del evento no es válido";

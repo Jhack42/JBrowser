@@ -94,6 +94,7 @@ interface TabRecord {
   historyEntryIndex?: number
   historyVisitUrl?: string
   lastTimelineNavigationUrl?: string
+  restoringTimelineNavigation?: boolean
 }
 
 interface WindowSession {
@@ -183,6 +184,8 @@ let electronAuthService: ElectronAuthService | undefined
 let browserHistorySyncError: string | undefined
 let browserHistorySyncTask: Promise<void> | undefined
 let browserHistoryClearTask: Promise<void> | undefined
+let browserHistoryQuitting = false
+let activeBrowserHistorySession: WindowSession | undefined
 let queuedJBrowserCallback: string | null = null
 let jBrowserProtocolRegistered = false
 
@@ -1125,6 +1128,10 @@ function broadcastHomeBackground(background: BrowserHomeBackground): void {
 }
 
 function recordHistoryVisit(tab: TabRecord, url: string): void {
+  if (tab.restoringTimelineNavigation) {
+    tab.restoringTimelineNavigation = false
+    return
+  }
   const contents = tab.view?.webContents
   if (!contents || !isHttpUrl(url)) {
     tab.historyVisitId = undefined
@@ -1187,11 +1194,21 @@ function synchronizeHistoryEvent(event: BrowserActivityEvent): Promise<void> {
         throw new Error('El evento de actividad no tiene una ventana asociada.')
       }
       const installationId = store.getInstallationId()
+      const ownerSession = event.tabId
+        ? [...sessions.values()].find((session) =>
+            [...session.tabs.values()].some((tab) => tab.state.id === event.tabId)
+          )
+        : undefined
+      const tabRecord = ownerSession && event.tabId ? ownerSession.tabs.get(event.tabId) : undefined
+      const tabSortOrder =
+        ownerSession && tabRecord ? [...ownerSession.tabs.keys()].indexOf(tabRecord.state.id) : null
       const syncEvent: BrowserHistorySyncEvent = {
         device: getHistoryDeviceInfo(installationId),
         sessionId: event.sessionId,
         windowId: event.windowId,
         tabId: event.tabId,
+        tabSortOrder,
+        tabTitle: tabRecord?.state.title ?? event.title ?? null,
         eventId: event.id,
         eventType: event.type,
         interactionType: event.interactionType,
@@ -1352,7 +1369,7 @@ function recordHistoryActivity(
     destinationUrl?: string
   } = {}
 ): void {
-  if (!browserHistoryStore) return
+  if (!browserHistoryStore || browserHistoryQuitting) return
   try {
     if (type === 'navigation' && tab) {
       const normalizedUrl = normalizeNavigationUrl(details.url ?? '')
@@ -2229,6 +2246,10 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     })
   })
   contents.on('did-navigate', (_event, url) => {
+    if (tab.restoringTimelineNavigation) {
+      tab.restoringTimelineNavigation = false
+      return
+    }
     if (isCurrentView()) {
       const owner = getOwner()
       updateTab(owner, tab, {
@@ -2242,6 +2263,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     }
   })
   contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+    if (tab.restoringTimelineNavigation) return
     if (isCurrentView() && isMainFrame) {
       const entryIndex = contents.navigationHistory.getActiveIndex()
       if (tab.historyVisitId && tab.historyEntryIndex === entryIndex && isHttpUrl(url)) {
@@ -2680,6 +2702,7 @@ function createWindow(
   restoredWindow?: PersistedWindowState,
   createInitialTab = true
 ): BrowserWindow {
+  browserHistoryQuitting = false
   const startsBrowserHistorySession = activeBrowserHistorySessionId === undefined
   const historySessionId = activeBrowserHistorySessionId ?? randomUUID()
   const window = new BrowserWindow({
@@ -2707,7 +2730,7 @@ function createWindow(
     tabs: new Map(
       (restoredWindow?.tabs ?? restoredState?.tabs ?? []).map((state) => [
         state.id,
-        { state: { ...state } }
+        { state: { ...state }, restoringTimelineNavigation: true }
       ])
     ),
     groups: restoredWindow?.groups ?? restoredState?.groups ?? [],
@@ -2727,25 +2750,10 @@ function createWindow(
     sharedWallpaperPlayback: null,
     persistentYoutubePlayer: new PersistentYoutubePlaybackManager()
   }
-  const hadRestoredTabs = session.tabs.size > 0
+  activeBrowserHistorySession = session
   sessions.set(windowId, session)
   if (startsBrowserHistorySession) recordHistoryActivity(session, 'session_started')
   if (!session.tabs.size && createInitialTab) addTab(session)
-  else if (hadRestoredTabs) {
-    for (const tab of session.tabs.values()) {
-      recordHistoryActivity(session, 'tab_opened', tab, {
-        url: tab.state.url,
-        title: tab.state.title
-      })
-    }
-    const activeTab = session.tabs.get(session.activeTabId)
-    if (activeTab) {
-      recordHistoryActivity(session, 'tab_activated', activeTab, {
-        url: activeTab.state.url,
-        title: activeTab.state.title
-      })
-    }
-  }
   for (const tab of session.tabs.values()) {
     if (!tab.view && (!tab.state.url || isHomeUrl(tab.state.url))) {
       if (!tab.state.url) {
@@ -2787,10 +2795,6 @@ function createWindow(
   window.on('maximize', sendWindowState)
   window.on('unmaximize', sendWindowState)
   window.on('closed', () => {
-    if (sessions.size === 1 && activeBrowserHistorySessionId === session.historySessionId) {
-      recordHistoryActivity(session, 'session_ended')
-      activeBrowserHistorySessionId = undefined
-    }
     persistSession(session)
     sessions.delete(windowId)
     disposePersistentYoutubeView(session)
@@ -4248,6 +4252,16 @@ app.on('before-quit', (event) => {
   if (!sessionCookieQuitFlushStarted) {
     sessionCookieQuitFlushStarted = true
     event.preventDefault()
+    if (!browserHistoryQuitting) {
+      if (
+        activeBrowserHistorySession &&
+        activeBrowserHistorySessionId === activeBrowserHistorySession.historySessionId
+      ) {
+        recordHistoryActivity(activeBrowserHistorySession, 'session_ended')
+      }
+      browserHistoryQuitting = true
+      activeBrowserHistorySessionId = undefined
+    }
     if (sessionCookieSaveTimer) {
       clearTimeout(sessionCookieSaveTimer)
       sessionCookieSaveTimer = undefined
@@ -4285,6 +4299,7 @@ app.on('will-quit', (event) => {
     })()
     return
   }
+  activeBrowserHistorySession = undefined
   browserHistoryStore?.close()
   browserHistoryStore = undefined
 })

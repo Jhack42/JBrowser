@@ -76,10 +76,18 @@ interface HistorySessionBoundaryNodeData extends Record<string, unknown> {
   vertical: boolean
 }
 
+interface HistoryTabColumnNodeData extends Record<string, unknown> {
+  label: string
+  tabId: string
+  horizontal: boolean
+}
+
 type HistoryFlowNode = Node<HistoryFlowNodeData, 'history-event'>
 type HistoryDayNode = Node<HistoryDayNodeData, 'history-day'>
 type HistorySessionBoundaryNode = Node<HistorySessionBoundaryNodeData, 'history-session-boundary'>
-type TimelineNode = HistoryFlowNode | HistoryDayNode | HistorySessionBoundaryNode
+type HistoryTabColumnNode = Node<HistoryTabColumnNodeData, 'history-tab-column'>
+type TimelineNode =
+  HistoryFlowNode | HistoryDayNode | HistorySessionBoundaryNode | HistoryTabColumnNode
 type TimelineDirection = 'TB' | 'BT' | 'LR' | 'RL'
 
 function isSessionBoundaryEvent(event: BrowserActivityEvent): boolean {
@@ -172,10 +180,23 @@ function HistorySessionBoundaryNodeView({
   )
 }
 
+function HistoryTabColumnNodeView({ data }: NodeProps<HistoryTabColumnNode>): React.JSX.Element {
+  return (
+    <div
+      className={`history-tab-column ${data.horizontal ? 'history-tab-column--horizontal' : ''}`}
+      title={data.tabId}
+    >
+      <span>Pestaña</span>
+      <strong>{data.label}</strong>
+    </div>
+  )
+}
+
 const historyNodeTypes = {
   'history-event': HistoryFlowEventNode,
   'history-day': HistoryFlowDayNode,
-  'history-session-boundary': HistorySessionBoundaryNodeView
+  'history-session-boundary': HistorySessionBoundaryNodeView,
+  'history-tab-column': HistoryTabColumnNodeView
 }
 
 const timelineDirections: { value: TimelineDirection; label: string }[] = [
@@ -448,12 +469,33 @@ export default function BrowserHistoryPage(): React.JSX.Element {
   )
   const visibleTimeline = useMemo(() => orderedTimeline.slice(-200), [orderedTimeline])
   const timelineGraph = useMemo(() => {
-    const laneByTab = new Map<string, number>()
+    const laneMeta = new Map<string, { sortOrder: number; title: string; firstSeen: number }>()
+    visibleTimeline.forEach((event, firstSeen) => {
+      if (!event.tabId || isSessionBoundaryEvent(event)) return
+      const current = laneMeta.get(event.tabId)
+      if (!current) {
+        laneMeta.set(event.tabId, {
+          sortOrder: event.tabSortOrder ?? 1_000_000 + firstSeen,
+          title: event.tabTitle ?? `Pestaña ${event.tabId.slice(0, 8)}`,
+          firstSeen
+        })
+      } else if (event.tabSortOrder !== null && event.tabSortOrder < current.sortOrder) {
+        current.sortOrder = event.tabSortOrder
+      } else if (event.tabTitle && !current.title) {
+        current.title = event.tabTitle
+      }
+    })
+    const orderedLaneIds = [...laneMeta.entries()]
+      .sort(
+        ([tabIdA, metaA], [tabIdB, metaB]) =>
+          metaA.sortOrder - metaB.sortOrder ||
+          metaA.firstSeen - metaB.firstSeen ||
+          tabIdA.localeCompare(tabIdB)
+      )
+      .map(([tabId]) => tabId)
+    const laneByTab = new Map<string, number>(orderedLaneIds.map((tabId, index) => [tabId, index]))
     const eventsByDay = new Map<string, BrowserActivityEvent[]>()
     for (const event of visibleTimeline) {
-      const laneId = event.tabId ?? `session:${event.sessionId}`
-      if (!laneByTab.has(laneId)) laneByTab.set(laneId, laneByTab.size)
-
       const date = new Date(event.occurredAt)
       const dayId = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
       const dayEvents = eventsByDay.get(dayId) ?? []
@@ -482,6 +524,30 @@ export default function BrowserHistoryPage(): React.JSX.Element {
     const eventHeight = 160
     const nodes: TimelineNode[] = []
     let mainOffset = 0
+
+    orderedLaneIds.forEach((tabId, lane) => {
+      const meta = laneMeta.get(tabId)
+      if (!meta) return
+      nodes.push({
+        id: `tab-column:${tabId}`,
+        type: 'history-tab-column',
+        position: vertical
+          ? {
+              x: lane * 290 + 30,
+              y: reverse ? 0 : -52
+            }
+          : {
+              x: reverse ? 0 : -180,
+              y: lane * 190 + 30
+            },
+        style: vertical ? { width: eventWidth, height: 42 } : { width: 160, height: 42 },
+        data: {
+          label: meta.title,
+          tabId,
+          horizontal: !vertical
+        }
+      })
+    })
 
     for (const [dayId, dayEvents] of eventsByDay) {
       const dayDate = new Date(dayEvents[0].occurredAt)

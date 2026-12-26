@@ -177,6 +177,7 @@ let autoUpdaterService: AutoUpdaterService | undefined
 let electronAuthService: ElectronAuthService | undefined
 let browserHistorySyncError: string | undefined
 let browserHistorySyncTask: Promise<void> | undefined
+let browserHistoryClearTask: Promise<void> | undefined
 let queuedJBrowserCallback: string | null = null
 let jBrowserProtocolRegistered = false
 
@@ -1140,12 +1141,16 @@ function recordHistoryVisit(tab: TabRecord, url: string): void {
 }
 
 function synchronizePendingHistory(): Promise<void> {
+  if (browserHistoryClearTask) {
+    return browserHistoryClearTask.then(() => synchronizePendingHistory())
+  }
   if (browserHistorySyncTask) return browserHistorySyncTask
   const store = browserHistoryStore
   const authService = electronAuthService
   if (!store || !authService || !authService.getUser()) return Promise.resolve()
   browserHistorySyncTask = (async () => {
     const installationId = store.getInstallationId()
+    let synchronizedEvents = false
     while (true) {
       const pending = store.getPendingActivity(100)
       if (!pending.length) break
@@ -1175,16 +1180,42 @@ function synchronizePendingHistory(): Promise<void> {
         if (!synced) return
         syncedIds.push(event.id)
       }
-      store.markActivitySynced(syncedIds)
+      store.removeSyncedActivity(syncedIds)
+      synchronizedEvents ||= syncedIds.length > 0
       if (pending.length < 100) break
     }
     const hadError = browserHistorySyncError !== undefined
     browserHistorySyncError = undefined
-    if (hadError) broadcastHistoryUpdated()
+    if (hadError || synchronizedEvents) broadcastHistoryUpdated()
   })().finally(() => {
     browserHistorySyncTask = undefined
   })
   return browserHistorySyncTask
+}
+
+async function clearRemoteHistory(store: BrowserHistoryStore): Promise<void> {
+  if (browserHistoryClearTask) return browserHistoryClearTask
+  const authService = electronAuthService
+  if (!authService) throw new Error('No se pudo conectar con el servidor para borrar el historial.')
+
+  const clearTask = (async () => {
+    if (browserHistorySyncTask) await browserHistorySyncTask
+    const cleared = await authService.clearHistoryTimeline(store.getInstallationId())
+    if (!cleared) {
+      throw new Error(
+        'Inicia sesión para borrar también la línea de tiempo guardada en el servidor.'
+      )
+    }
+    store.clear()
+    browserHistorySyncError = undefined
+    broadcastHistoryUpdated()
+  })()
+  browserHistoryClearTask = clearTask
+  try {
+    await clearTask
+  } finally {
+    if (browserHistoryClearTask === clearTask) browserHistoryClearTask = undefined
+  }
 }
 
 function getHistoryDeviceInfo(installationId: string): BrowserHistoryDeviceInfo {
@@ -2850,12 +2881,7 @@ ipcMain.handle('history:get-timeline', async (event, deviceId?: string) => {
     throw new Error('El dispositivo del historial no es válido.')
   }
   const store = getBrowserHistoryStore()
-  const local = store.getTimeline()
-  const localDevice: BrowserDevice = {
-    id: local.deviceId,
-    name: 'Este dispositivo',
-    lastSeenAt: Date.now()
-  }
+  const local = store.getTimelineSettings()
   const result: {
     deviceId: string
     localDeviceId: string
@@ -2866,44 +2892,51 @@ ipcMain.handle('history:get-timeline', async (event, deviceId?: string) => {
   } = {
     deviceId: deviceId ?? local.deviceId,
     localDeviceId: local.deviceId,
-    events: local.events,
-    devices: [localDevice],
+    events: [],
+    devices: [],
     interactionTrackingEnabled: local.interactionTrackingEnabled
   }
   if (browserHistorySyncError) result.syncError = browserHistorySyncError
-  if (!electronAuthService) return result
+  if (!electronAuthService) {
+    result.syncError = 'No se pudo conectar con el servidor para cargar la línea de tiempo.'
+    return result
+  }
   try {
     const remoteDevices = await electronAuthService.getHistoryDevices()
-    if (!remoteDevices?.length) return result
+    if (!remoteDevices) {
+      result.syncError = 'Inicia sesión para cargar la línea de tiempo desde el servidor.'
+      return result
+    }
     result.devices = remoteDevices.map((device) => ({
       id: device.id,
       name: device.name,
       lastSeenAt: Date.parse(device.lastSeenAt) || 0
     }))
     const selectedDeviceId = deviceId ?? local.deviceId
-    result.events = selectedDeviceId === local.deviceId ? local.events : []
+    result.deviceId = selectedDeviceId
     const remoteEvents = await electronAuthService.getHistoryTimeline(selectedDeviceId)
-    if (remoteEvents) {
-      const currentDeviceSelected = selectedDeviceId === local.deviceId
-      const merged = new Map<string, BrowserActivityEvent>()
-      if (currentDeviceSelected) {
-        for (const localEvent of local.events) merged.set(localEvent.id, localEvent)
-      }
-      for (const remoteEvent of remoteEvents) {
-        const type = remoteEvent.type as BrowserActivityType
-        if (!isBrowserActivityType(type)) continue
-        merged.set(remoteEvent.id, {
-          ...remoteEvent,
-          type,
-          interactionType: isBrowserInteractionType(remoteEvent.interactionType)
-            ? remoteEvent.interactionType
-            : null,
-          targetType: isBrowserTargetType(remoteEvent.targetType) ? remoteEvent.targetType : null,
-          occurredAt: Date.parse(remoteEvent.occurredAt)
-        })
-      }
-      result.events = [...merged.values()].sort((a, b) => b.occurredAt - a.occurredAt)
+    if (!remoteEvents) {
+      result.syncError = 'El servidor no devolvió la línea de tiempo.'
+      return result
     }
+    result.events = remoteEvents
+      .flatMap((remoteEvent) => {
+        const type = remoteEvent.type as BrowserActivityType
+        const occurredAt = Date.parse(remoteEvent.occurredAt)
+        if (!isBrowserActivityType(type) || !Number.isFinite(occurredAt)) return []
+        return [
+          {
+            ...remoteEvent,
+            type,
+            interactionType: isBrowserInteractionType(remoteEvent.interactionType)
+              ? remoteEvent.interactionType
+              : null,
+            targetType: isBrowserTargetType(remoteEvent.targetType) ? remoteEvent.targetType : null,
+            occurredAt
+          }
+        ]
+      })
+      .sort((a, b) => b.occurredAt - a.occurredAt)
   } catch (error) {
     result.syncError =
       error instanceof Error ? error.message : 'No se pudo sincronizar el historial de la cuenta.'
@@ -2948,10 +2981,9 @@ ipcMain.handle('history:delete-visits', (event, ids: string[]) => {
   broadcastHistoryUpdated()
 })
 
-ipcMain.handle('history:clear', (event) => {
+ipcMain.handle('history:clear', async (event) => {
   getHistoryOwner(event.sender)
-  getBrowserHistoryStore().clear()
-  broadcastHistoryUpdated()
+  await clearRemoteHistory(getBrowserHistoryStore())
 })
 
 ipcMain.handle(

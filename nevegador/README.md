@@ -11,7 +11,7 @@ requests use that HTTPS origin, while the backend service listens internally on
 port `9013`. The renderer Content Security Policy permits connections to this
 origin. Electron account history is associated with a random per-install
 device ID and synced when an authenticated session is available. Offline events
-remain in the local profile and are retried after reconnecting.
+remain in the local profile and are retried on app startup or subsequent activity.
 
 The browser logo source is [`doc/Logo.png`](doc/Logo.png). The Electron window
 and platform installers use generated copies in `resources/icon.png`,
@@ -30,7 +30,9 @@ La barra de direcciones acepta sitios web HTTP/HTTPS y las páginas internas
 de búsqueda predeterminado. El historial y la página principal usan entradas
 HTML y React independientes, servidas en una `WebContentsView` aislada. El
 historial local conserva visitas y eventos de pestañas en SQLite; su vista de
-línea de tiempo permite revisar navegación y cambios de pestaña por dispositivo.
+línea de tiempo usa React Flow para mostrar cada pestaña como un carril y
+representa con conexiones los recorridos y cambios entre pestañas; muestra los
+200 eventos más recientes del dispositivo seleccionado.
 La captura de clics en enlaces, botones y medios es opcional por dispositivo;
 no se guardan teclas, texto de formularios ni contenido de página. La
 página principal separa componentes, hook, servicio y estilos bajo

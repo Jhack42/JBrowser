@@ -5,7 +5,6 @@ import { DatabaseSync } from 'node:sqlite'
 import type {
   BrowserActivityEvent,
   BrowserActivityType,
-  BrowserDevice,
   BrowserHistoryItem
 } from '../../preload/types'
 
@@ -105,24 +104,6 @@ export class BrowserHistoryStore {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
-      CREATE TABLE IF NOT EXISTS history_activity_events (
-        id TEXT PRIMARY KEY,
-        session_id TEXT NOT NULL,
-        window_id TEXT,
-        tab_id TEXT,
-        event_type TEXT NOT NULL,
-        interaction_type TEXT,
-        target_type TEXT,
-        page_url TEXT,
-        page_title TEXT,
-        destination_url TEXT,
-        occurred_at INTEGER NOT NULL,
-        synced_at INTEGER
-      );
-      CREATE INDEX IF NOT EXISTS history_activity_timeline_idx
-        ON history_activity_events (occurred_at DESC, id DESC);
-      CREATE INDEX IF NOT EXISTS history_activity_session_tab_idx
-        ON history_activity_events (session_id, tab_id, occurred_at);
       CREATE VIRTUAL TABLE IF NOT EXISTS history_search
         USING fts5(title, url, domain, content='history_visits', content_rowid='rowid');
       CREATE TRIGGER IF NOT EXISTS history_visits_insert AFTER INSERT ON history_visits BEGIN
@@ -141,6 +122,7 @@ export class BrowserHistoryStore {
         VALUES (new.rowid, new.title, new.url, new.domain);
       END;
     `)
+    this.database.exec('DROP TABLE IF EXISTS history_activity_events')
 
     const columns = this.database.prepare('PRAGMA table_info(history_visits)').all()
     if (!columns.some((column) => column.name === 'favicon_fallback_url')) {
@@ -152,16 +134,6 @@ export class BrowserHistoryStore {
     if (!columns.some((column) => column.name === 'session_id')) {
       this.database.exec('ALTER TABLE history_visits ADD COLUMN session_id TEXT')
     }
-    const activityColumns = this.database
-      .prepare('PRAGMA table_info(history_activity_events)')
-      .all()
-    if (!activityColumns.some((column) => column.name === 'window_id')) {
-      this.database.exec('ALTER TABLE history_activity_events ADD COLUMN window_id TEXT')
-    }
-    if (!activityColumns.some((column) => column.name === 'synced_at')) {
-      this.database.exec('ALTER TABLE history_activity_events ADD COLUMN synced_at INTEGER')
-    }
-
     const missingFallbacks = this.database
       .prepare('SELECT id, url FROM history_visits WHERE favicon_fallback_url IS NULL')
       .all()
@@ -241,25 +213,6 @@ export class BrowserHistoryStore {
       typeof input.occurredAt === 'number' && Number.isFinite(input.occurredAt)
         ? Math.trunc(input.occurredAt)
         : Date.now()
-    this.database
-      .prepare(
-        `INSERT INTO history_activity_events
-         (id, session_id, window_id, tab_id, event_type, interaction_type, target_type, page_url, page_title, destination_url, occurred_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        id,
-        input.sessionId,
-        input.windowId,
-        input.tabId ?? null,
-        input.type,
-        input.interactionType ?? null,
-        input.targetType ?? null,
-        input.url ?? null,
-        input.title ?? null,
-        input.destinationUrl ?? null,
-        occurredAt
-      )
     return {
       id,
       sessionId: input.sessionId,
@@ -275,94 +228,13 @@ export class BrowserHistoryStore {
     }
   }
 
-  getPendingActivity(limit: number): BrowserActivityEvent[] {
-    const rows = this.database
-      .prepare(
-        `SELECT id, session_id, window_id, tab_id, event_type, interaction_type, target_type,
-                page_url, page_title, destination_url, occurred_at
-         FROM history_activity_events
-         WHERE synced_at IS NULL
-         ORDER BY occurred_at, id
-         LIMIT ?`
-      )
-      .all(Math.max(1, Math.min(500, Math.trunc(limit))))
-    return rows.map((row) => ({
-      id: String(row.id),
-      sessionId: String(row.session_id),
-      windowId: typeof row.window_id === 'string' ? row.window_id : undefined,
-      tabId: typeof row.tab_id === 'string' ? row.tab_id : null,
-      type: String(row.event_type) as BrowserActivityType,
-      interactionType:
-        typeof row.interaction_type === 'string'
-          ? (row.interaction_type as BrowserActivityEvent['interactionType'])
-          : null,
-      targetType:
-        typeof row.target_type === 'string'
-          ? (row.target_type as BrowserActivityEvent['targetType'])
-          : null,
-      url: typeof row.page_url === 'string' ? row.page_url : null,
-      title: typeof row.page_title === 'string' ? row.page_title : null,
-      destinationUrl: typeof row.destination_url === 'string' ? row.destination_url : null,
-      occurredAt: Number(row.occurred_at)
-    }))
-  }
-
-  markActivitySynced(ids: string[]): void {
-    if (!ids.length) return
-    const statement = this.database.prepare(
-      'UPDATE history_activity_events SET synced_at = ? WHERE id = ?'
-    )
-    const syncedAt = Date.now()
-    for (const id of ids) statement.run(syncedAt, id)
-  }
-
-  getTimeline(deviceId?: string): {
+  getTimelineSettings(): {
     deviceId: string
-    events: BrowserActivityEvent[]
-    devices: BrowserDevice[]
     interactionTrackingEnabled: boolean
   } {
-    const currentDeviceId = this.getInstallationId()
-    if (deviceId && deviceId !== currentDeviceId) {
-      return {
-        deviceId: currentDeviceId,
-        events: [],
-        devices: [],
-        interactionTrackingEnabled: this.isInteractionTrackingEnabled()
-      }
-    }
-    const rows = this.database
-      .prepare(
-        `SELECT id, session_id, window_id, tab_id, event_type, interaction_type, target_type,
-                page_url, page_title, destination_url, occurred_at
-         FROM history_activity_events
-         ORDER BY occurred_at DESC, id DESC
-         LIMIT 5000`
-      )
-      .all()
     return {
-      deviceId: currentDeviceId,
-      interactionTrackingEnabled: this.isInteractionTrackingEnabled(),
-      events: rows.map((row) => ({
-        id: String(row.id),
-        sessionId: String(row.session_id),
-        windowId: typeof row.window_id === 'string' ? row.window_id : undefined,
-        tabId: typeof row.tab_id === 'string' ? row.tab_id : null,
-        type: String(row.event_type) as BrowserActivityType,
-        interactionType:
-          typeof row.interaction_type === 'string'
-            ? (row.interaction_type as BrowserActivityEvent['interactionType'])
-            : null,
-        targetType:
-          typeof row.target_type === 'string'
-            ? (row.target_type as BrowserActivityEvent['targetType'])
-            : null,
-        url: typeof row.page_url === 'string' ? row.page_url : null,
-        title: typeof row.page_title === 'string' ? row.page_title : null,
-        destinationUrl: typeof row.destination_url === 'string' ? row.destination_url : null,
-        occurredAt: Number(row.occurred_at)
-      })),
-      devices: [{ id: currentDeviceId, name: 'Este dispositivo', lastSeenAt: Date.now() }]
+      deviceId: this.getInstallationId(),
+      interactionTrackingEnabled: this.isInteractionTrackingEnabled()
     }
   }
 
@@ -456,7 +328,7 @@ export class BrowserHistoryStore {
   clear(): void {
     this.database.exec('BEGIN IMMEDIATE')
     try {
-      this.database.exec('DELETE FROM history_visits; DELETE FROM history_activity_events;')
+      this.database.exec('DELETE FROM history_visits')
       this.database.exec('COMMIT')
     } catch (error) {
       this.database.exec('ROLLBACK')

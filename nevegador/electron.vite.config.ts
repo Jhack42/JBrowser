@@ -7,6 +7,8 @@ export default defineConfig({
   main: {},
   preload: {
     build: {
+      externalizeDeps: { exclude: ['@ghostery/adblocker-content'] },
+      isolatedEntries: true,
       rollupOptions: {
         input: {
           index: resolve('src/preload/index.ts'),
@@ -17,6 +19,15 @@ export default defineConfig({
     }
   },
   renderer: {
+    server: {
+      port: 5173,
+      strictPort: true,
+      hmr: { protocol: 'ws', host: 'localhost', clientPort: 5173 }
+    },
+    optimizeDeps: {
+      include: ['react', 'react-dom/client', '@xyflow/react'],
+      force: true
+    },
     build: {
       rollupOptions: {
         input: {
@@ -27,6 +38,7 @@ export default defineConfig({
       }
     },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@renderer': resolve('src/renderer/src')
       }

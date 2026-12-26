@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Activity,
-  ArrowRightLeft,
-  Copy,
-  ExternalLink,
-  Globe2,
-  MousePointer2,
-  MoreVertical,
-  Search,
-  Trash2
-} from 'lucide-react'
+  Background,
+  BackgroundVariant,
+  Controls,
+  Handle,
+  MarkerType,
+  MiniMap,
+  Position,
+  ReactFlow,
+  type Edge,
+  type Node,
+  type NodeProps
+} from '@xyflow/react'
+import '@xyflow/react/dist/style.css'
+import { Activity, Copy, ExternalLink, Globe2, MoreVertical, Search, Trash2 } from 'lucide-react'
 import type {
   BrowserActivityEvent,
   BrowserDevice,
@@ -54,6 +58,108 @@ function getActivityLabel(event: BrowserActivityEvent): string {
       if (event.interactionType === 'media_play') return 'Interacción con un medio'
       return 'Interacción en la página'
   }
+}
+
+interface HistoryFlowNodeData extends Record<string, unknown> {
+  event: BrowserActivityEvent
+  onOpen: (url: string) => void
+  sourcePosition: Position
+  targetPosition: Position
+}
+
+interface HistoryDayNodeData extends Record<string, unknown> {
+  label: string
+}
+
+type HistoryFlowNode = Node<HistoryFlowNodeData, 'history-event'>
+type HistoryDayNode = Node<HistoryDayNodeData, 'history-day'>
+type TimelineNode = HistoryFlowNode | HistoryDayNode
+type TimelineDirection = 'TB' | 'BT' | 'LR' | 'RL'
+
+function HistoryFlowEventNode({ data }: NodeProps<HistoryFlowNode>): React.JSX.Element {
+  const { event } = data
+  const time = new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit'
+  }).format(event.occurredAt)
+  const pageUrl = event.url ?? ''
+  const canOpen = /^https?:\/\//i.test(pageUrl)
+
+  return (
+    <article className="w-[238px] rounded-xl border border-[#3b4352] bg-[#1b2029] p-3 text-[#e8eaf0] shadow-[0_8px_24px_rgb(0,0,0,0.28)]">
+      <Handle
+        className="!h-2.5 !w-2.5 !border-2 !border-[#111318] !bg-[#8ab4f8]"
+        position={data.targetPosition}
+        type="target"
+      />
+      <div className="flex items-start justify-between gap-2">
+        <strong className="min-w-0 text-[11px] font-semibold leading-4">
+          {getActivityLabel(event)}
+        </strong>
+        <time className="shrink-0 text-[10px] tabular-nums text-[#9ca5b5]">{time}</time>
+      </div>
+      {event.title && (
+        <p className="mt-2 truncate text-[11px] text-[#d9deea]" title={event.title}>
+          {event.title}
+        </p>
+      )}
+      {event.url && (
+        <p className="mt-1 truncate text-[10px] text-[#9ca5b5]" title={event.url}>
+          {event.url}
+        </p>
+      )}
+      {event.destinationUrl && (
+        <p className="mt-1 truncate text-[10px] text-[#a8c7fa]" title={event.destinationUrl}>
+          Hacia: {event.destinationUrl}
+        </p>
+      )}
+      {event.tabId && (
+        <p className="mt-2 text-[9px] text-[#7f899b]">Pestaña {event.tabId.slice(0, 8)}</p>
+      )}
+      {canOpen && (
+        <button
+          className="mt-2 border-0 bg-transparent p-0 text-[10px] text-[#a8c7fa] hover:underline"
+          onClick={(clickEvent) => {
+            clickEvent.stopPropagation()
+            data.onOpen(pageUrl)
+          }}
+          type="button"
+        >
+          Abrir página
+        </button>
+      )}
+      <Handle
+        className="!h-2.5 !w-2.5 !border-2 !border-[#111318] !bg-[#8ab4f8]"
+        position={data.sourcePosition}
+        type="source"
+      />
+    </article>
+  )
+}
+
+function HistoryFlowDayNode({ data }: NodeProps<HistoryDayNode>): React.JSX.Element {
+  return (
+    <div className="flex h-full w-full items-center rounded-lg border border-[#394456] bg-[#202a38] px-4 text-xs font-semibold tracking-wide text-[#c7d9f5] shadow-[0_4px_14px_rgb(0,0,0,0.2)]">
+      {data.label}
+    </div>
+  )
+}
+
+const historyNodeTypes = {
+  'history-event': HistoryFlowEventNode,
+  'history-day': HistoryFlowDayNode
+}
+
+const timelineDirections: { value: TimelineDirection; label: string }[] = [
+  { value: 'TB', label: 'Arriba hacia abajo' },
+  { value: 'BT', label: 'Abajo hacia arriba' },
+  { value: 'LR', label: 'Izquierda a derecha' },
+  { value: 'RL', label: 'Derecha a izquierda' }
+]
+
+function isTimelineDirection(value: string): value is TimelineDirection {
+  return timelineDirections.some((direction) => direction.value === value)
 }
 
 function HistoryFavicon({ visit }: { visit: BrowserHistoryVisit }): React.JSX.Element {
@@ -226,6 +332,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
   const [notice, setNotice] = useState('')
   const [refreshVersion, setRefreshVersion] = useState(0)
   const [viewMode, setViewMode] = useState<'list' | 'timeline'>('list')
+  const [flowDirection, setFlowDirection] = useState<TimelineDirection>('TB')
   const [timelineEvents, setTimelineEvents] = useState<BrowserActivityEvent[]>([])
   const [devices, setDevices] = useState<BrowserDevice[]>([])
   const [deviceId, setDeviceId] = useState('')
@@ -300,12 +407,129 @@ export default function BrowserHistoryPage(): React.JSX.Element {
     }
   }, [deviceId, refreshVersion])
 
+  const openVisit = useCallback((url: string, disposition: 'current' | 'new'): void => {
+    void window.browserHistory.open(url, disposition).catch((cause: unknown) => {
+      setError(cause instanceof Error ? cause.message : 'No se pudo abrir la página.')
+    })
+  }, [])
+
   const groups = useMemo(() => groupVisits(visits, new Date()), [visits])
   const orderedTimeline = useMemo(
     () =>
       [...timelineEvents].sort((a, b) => a.occurredAt - b.occurredAt || a.id.localeCompare(b.id)),
     [timelineEvents]
   )
+  const visibleTimeline = useMemo(() => orderedTimeline.slice(-200), [orderedTimeline])
+  const timelineGraph = useMemo(() => {
+    const laneByTab = new Map<string, number>()
+    const eventsByDay = new Map<string, BrowserActivityEvent[]>()
+    for (const event of visibleTimeline) {
+      const laneId = event.tabId ?? `session:${event.sessionId}`
+      if (!laneByTab.has(laneId)) laneByTab.set(laneId, laneByTab.size)
+
+      const date = new Date(event.occurredAt)
+      const dayId = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+      const dayEvents = eventsByDay.get(dayId) ?? []
+      dayEvents.push(event)
+      eventsByDay.set(dayId, dayEvents)
+    }
+
+    const vertical = flowDirection === 'TB' || flowDirection === 'BT'
+    const reverse = flowDirection === 'BT' || flowDirection === 'RL'
+    const sourcePosition = vertical
+      ? reverse
+        ? Position.Top
+        : Position.Bottom
+      : reverse
+        ? Position.Left
+        : Position.Right
+    const targetPosition = vertical
+      ? reverse
+        ? Position.Bottom
+        : Position.Top
+      : reverse
+        ? Position.Right
+        : Position.Left
+    const laneCount = laneByTab.size
+    const eventWidth = 238
+    const eventHeight = 160
+    const nodes: TimelineNode[] = []
+    let mainOffset = 0
+
+    for (const [dayId, dayEvents] of eventsByDay) {
+      const dayDate = new Date(dayEvents[0].occurredAt)
+      const dayLabel = new Intl.DateTimeFormat(undefined, {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric'
+      }).format(dayDate)
+      const headerWidth = vertical ? Math.max(laneCount * 290 - 20, 260) : 240
+      const headerHeight = vertical ? 42 : Math.max(laneCount * 190 - 20, 170)
+
+      nodes.push({
+        id: `day:${dayId}`,
+        type: 'history-day',
+        position: vertical
+          ? { x: 15, y: reverse ? -mainOffset - headerHeight : mainOffset }
+          : { x: reverse ? -mainOffset - headerWidth : mainOffset, y: 15 },
+        style: { width: headerWidth, height: headerHeight },
+        data: { label: dayLabel }
+      })
+
+      const headerSpace = vertical ? 60 : 280
+      const eventStep = vertical ? 168 : 300
+      dayEvents.forEach((event, index) => {
+        const laneId = event.tabId ?? `session:${event.sessionId}`
+        const lane = laneByTab.get(laneId) ?? 0
+        const timeOffset = mainOffset + headerSpace + index * eventStep
+        nodes.push({
+          id: event.id,
+          type: 'history-event',
+          position: vertical
+            ? {
+                x: lane * 290 + 30,
+                y: reverse ? -timeOffset - eventHeight : timeOffset
+              }
+            : {
+                x: reverse ? -timeOffset - eventWidth : timeOffset,
+                y: lane * 190 + 30
+              },
+          style: { width: eventWidth, height: eventHeight },
+          data: {
+            event,
+            onOpen: (url) => openVisit(url, 'current'),
+            sourcePosition,
+            targetPosition
+          },
+          sourcePosition,
+          targetPosition
+        })
+      })
+
+      mainOffset += headerSpace + dayEvents.length * eventStep + 28
+    }
+
+    const edges: Edge[] = visibleTimeline.slice(1).map((event, index) => {
+      const previous = visibleTimeline[index]
+      const sameTab =
+        previous.tabId === event.tabId &&
+        (event.tabId !== null || previous.sessionId === event.sessionId)
+      return {
+        id: `${previous.id}->${event.id}`,
+        source: previous.id,
+        target: event.id,
+        type: 'smoothstep',
+        markerEnd: { type: MarkerType.ArrowClosed, color: sameTab ? '#72a9ff' : '#c39bff' },
+        style: {
+          stroke: sameTab ? '#72a9ff' : '#c39bff',
+          strokeWidth: 2,
+          ...(sameTab ? {} : { strokeDasharray: '5 4' })
+        }
+      }
+    })
+    return { nodes, edges }
+  }, [flowDirection, openVisit, visibleTimeline])
 
   const setVisitSelected = (id: string, checked: boolean): void => {
     setSelectedIds((current) => {
@@ -329,12 +553,6 @@ export default function BrowserHistoryPage(): React.JSX.Element {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No se pudieron eliminar las visitas.')
     }
-  }
-
-  const openVisit = (url: string, disposition: 'current' | 'new'): void => {
-    void window.browserHistory.open(url, disposition).catch((cause: unknown) => {
-      setError(cause instanceof Error ? cause.message : 'No se pudo abrir la página.')
-    })
   }
 
   const copyUrl = (url: string): void => {
@@ -363,15 +581,15 @@ export default function BrowserHistoryPage(): React.JSX.Element {
   return (
     <main className="min-h-screen min-w-[420px] bg-[#111318] text-[#e8eaf0] [color-scheme:dark] [font-family:Inter,'Segoe_UI',sans-serif] [font-synthesis:none] [text-rendering:optimizeLegibility]">
       <header className="sticky top-0 z-[2] border-b border-[#292c34] bg-[#111318]/[0.96] backdrop-blur-[14px]">
-        <div className="mx-auto flex min-h-[116px] w-[min(calc(100%_-_48px),960px)] items-center justify-between gap-8 max-[640px]:w-[calc(100%_-_28px)] max-[640px]:flex-col max-[640px]:items-stretch max-[640px]:justify-center max-[640px]:gap-[14px] max-[640px]:py-4">
+        <div className="mx-auto flex min-h-[78px] w-[min(calc(100%_-_48px),820px)] items-center justify-between gap-6 max-[640px]:w-[calc(100%_-_28px)] max-[640px]:gap-3 max-[640px]:py-3">
           <div>
-            <h1 className="text-[26px] font-semibold tracking-[-0.035em]">Historial</h1>
-            <p className="mt-[7px] text-[13px] text-[#a4a8b3]">
+            <h1 className="text-[22px] font-semibold tracking-[-0.035em]">Historial</h1>
+            <p className="mt-1 text-[11px] text-[#a4a8b3]">
               Busca y administra las páginas que visitaste.
             </p>
           </div>
-          <label className="flex h-11 w-[min(430px,54%)] items-center gap-[11px] rounded-xl border border-[#383b45] bg-[#20232a] px-[14px] text-[#a9adba] focus-within:border-[#8ab4f8] focus-within:shadow-[0_0_0_2px_rgb(138_180_248_/_18%)] max-[640px]:w-full">
-            <Search aria-hidden="true" size={18} />
+          <label className="flex h-9 w-[min(360px,54%)] items-center gap-2 rounded-lg border border-[#383b45] bg-[#20232a] px-3 text-[#a9adba] focus-within:border-[#8ab4f8] focus-within:shadow-[0_0_0_2px_rgb(138_180_248_/_18%)] max-[640px]:w-[55%]">
+            <Search aria-hidden="true" size={16} />
             <input
               aria-label="Buscar en el historial"
               className="w-full min-w-0 border-0 bg-transparent text-sm text-[#e8eaf0] outline-0 placeholder:text-[#999eaa]"
@@ -386,16 +604,16 @@ export default function BrowserHistoryPage(): React.JSX.Element {
           </label>
         </div>
       </header>
-      <section className="mx-auto w-[min(calc(100%_-_48px),960px)] pb-16 pt-[22px] max-[640px]:w-[calc(100%_-_28px)]">
-        <div className="mb-3 flex min-h-[42px] items-center justify-between gap-4 text-xs text-[#a9adba] max-[640px]:flex-col max-[640px]:items-start">
+      <section className="mx-auto w-[min(calc(100%_-_48px),1280px)] pb-16 pt-3 max-[640px]:w-[calc(100%_-_28px)]">
+        <div className="mb-2 flex min-h-9 items-center justify-between gap-3 text-[11px] text-[#a9adba] max-[640px]:flex-col max-[640px]:items-start">
           <span>
             {selectedIds.size ? `${selectedIds.size} seleccionadas` : `${visits.length} visitas`}
           </span>
-          <div className="flex items-center gap-2 max-[640px]:flex-wrap">
-            <div className="inline-flex rounded-lg border border-[#393d47] bg-[#20232a] p-1">
+          <div className="flex items-center gap-1.5 max-[640px]:flex-wrap">
+            <div className="inline-flex rounded-lg border border-[#393d47] bg-[#20232a] p-0.5">
               <button
                 aria-pressed={viewMode === 'list'}
-                className={`rounded-md px-3 py-1.5 ${viewMode === 'list' ? 'bg-[#383c47] text-white' : 'text-[#b7bac4] hover:text-white'}`}
+                className={`rounded-md px-2.5 py-1 ${viewMode === 'list' ? 'bg-[#383c47] text-white' : 'text-[#b7bac4] hover:text-white'}`}
                 onClick={() => setViewMode('list')}
                 type="button"
               >
@@ -403,7 +621,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
               </button>
               <button
                 aria-pressed={viewMode === 'timeline'}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 ${viewMode === 'timeline' ? 'bg-[#383c47] text-white' : 'text-[#b7bac4] hover:text-white'}`}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 ${viewMode === 'timeline' ? 'bg-[#383c47] text-white' : 'text-[#b7bac4] hover:text-white'}`}
                 onClick={() => setViewMode('timeline')}
                 type="button"
               >
@@ -413,20 +631,20 @@ export default function BrowserHistoryPage(): React.JSX.Element {
             </div>
             {selectedIds.size > 0 && (
               <button
-                className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-[#393d47] bg-[#20232a] px-3 text-xs text-[#e3e5eb] hover:bg-[#2b2e37]"
+                className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg border border-[#393d47] bg-[#20232a] px-2.5 text-[11px] text-[#e3e5eb] hover:bg-[#2b2e37]"
                 onClick={() => void deleteVisits([...selectedIds])}
                 type="button"
               >
-                <Trash2 size={16} />
+                <Trash2 size={14} />
                 Eliminar seleccionadas
               </button>
             )}
             <button
-              className="inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-[#393d47] bg-[#20232a] px-3 text-xs text-[#e3e5eb] hover:bg-[#2b2e37]"
+              className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg border border-[#393d47] bg-[#20232a] px-2.5 text-[11px] text-[#e3e5eb] hover:bg-[#2b2e37]"
               onClick={clearHistory}
               type="button"
             >
-              <Trash2 size={16} />
+              <Trash2 size={14} />
               Borrar datos de navegación
             </button>
           </div>
@@ -472,12 +690,12 @@ export default function BrowserHistoryPage(): React.JSX.Element {
 
         {viewMode === 'timeline' && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#292c34] bg-[#191b21] px-4 py-3">
-              <label className="flex items-center gap-2 text-xs text-[#d5d8e0]">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-[#292c34] bg-[#191b21] px-3 py-2">
+              <label className="flex items-center gap-2 text-[11px] text-[#d5d8e0]">
                 Dispositivo
                 <select
                   aria-label="Filtrar línea de tiempo por dispositivo"
-                  className="rounded-md border border-[#393d47] bg-[#20232a] px-2 py-1.5 text-xs text-white"
+                  className="max-w-[220px] rounded-md border border-[#393d47] bg-[#20232a] px-2 py-1 text-[11px] text-white"
                   onChange={(event) => setDeviceId(event.currentTarget.value)}
                   value={deviceId}
                 >
@@ -488,10 +706,10 @@ export default function BrowserHistoryPage(): React.JSX.Element {
                   ))}
                 </select>
               </label>
-              <label className="inline-flex items-center gap-2 text-xs text-[#d5d8e0]">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[#d5d8e0]">
                 <input
                   checked={interactionTrackingEnabled}
-                  className="h-4 w-4 accent-[#8ab4f8]"
+                  className="h-3.5 w-3.5 accent-[#8ab4f8]"
                   disabled={deviceId !== localDeviceId}
                   onChange={(event) => {
                     const enabled = event.currentTarget.checked
@@ -511,65 +729,101 @@ export default function BrowserHistoryPage(): React.JSX.Element {
                 />
                 Registrar clics en enlaces, botones y medios
               </label>
+              <label className="flex items-center gap-2 text-[11px] text-[#d5d8e0]">
+                Dirección
+                <select
+                  aria-label="Dirección de la línea de tiempo"
+                  className="rounded-md border border-[#393d47] bg-[#20232a] px-2 py-1 text-[11px] text-white"
+                  onChange={(event) => {
+                    if (isTimelineDirection(event.currentTarget.value)) {
+                      setFlowDirection(event.currentTarget.value)
+                    }
+                  }}
+                  value={flowDirection}
+                >
+                  {timelineDirections.map((direction) => (
+                    <option key={direction.value} value={direction.value}>
+                      {direction.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
-            <p className="text-[11px] leading-5 text-[#9297a4]">
+            <p className="text-[10px] leading-4 text-[#9297a4]">
               Los clics son opcionales. No se guardan teclas, texto, contenido de formularios ni
               texto de los controles.
             </p>
-            {orderedTimeline.length === 0 ? (
+            {visibleTimeline.length === 0 ? (
               <div className="flex min-h-[180px] flex-col items-center justify-center gap-3 text-sm text-[#a9adba]">
                 <Activity size={28} />
                 <p>No hay actividad registrada en este dispositivo.</p>
               </div>
             ) : (
-              <ol className="relative ml-3 border-l border-[#424754]">
-                {orderedTimeline.map((event) => (
-                  <li className="relative pb-5 pl-6" key={event.id}>
-                    <span className="absolute -left-[9px] top-1 grid h-[18px] w-[18px] place-items-center rounded-full border border-[#68758c] bg-[#20232a] text-[#a8c7fa]">
-                      {event.type === 'tab_activated' ? (
-                        <ArrowRightLeft size={11} />
-                      ) : event.type === 'page_interaction' ? (
-                        <MousePointer2 size={11} />
-                      ) : (
-                        <Activity size={11} />
-                      )}
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#9297a4]">
+                  <span>
+                    Carriles por pestaña ·{' '}
+                    {timelineDirections.find((direction) => direction.value === flowDirection)
+                      ?.label ?? 'Arriba hacia abajo'}
+                  </span>
+                  <div className="flex items-center gap-4">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-0.5 w-4 bg-[#72a9ff]" />
+                      Misma pestaña
                     </span>
-                    <div className="rounded-lg border border-[#292c34] bg-[#191b21] px-3 py-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <strong className="text-xs font-medium text-[#e8eaf0]">
-                          {getActivityLabel(event)}
-                        </strong>
-                        <time
-                          className="text-[11px] tabular-nums text-[#9297a4]"
-                          dateTime={new Date(event.occurredAt).toISOString()}
-                        >
-                          {new Intl.DateTimeFormat(undefined, {
-                            hour: 'numeric',
-                            minute: '2-digit',
-                            second: '2-digit'
-                          }).format(event.occurredAt)}
-                        </time>
-                      </div>
-                      {event.title && (
-                        <p className="mt-1 truncate text-xs text-[#d5d8e0]">{event.title}</p>
-                      )}
-                      {event.url && (
-                        <p className="mt-1 truncate text-[11px] text-[#9297a4]">{event.url}</p>
-                      )}
-                      {event.destinationUrl && (
-                        <p className="mt-1 truncate text-[11px] text-[#a8c7fa]">
-                          Hacia: {event.destinationUrl}
-                        </p>
-                      )}
-                      {event.tabId && (
-                        <p className="mt-1 text-[10px] text-[#737987]">
-                          Pestaña {event.tabId.slice(0, 8)}
-                        </p>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ol>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-0.5 w-4 border-t-2 border-dashed border-[#c39bff]" />
+                      Cambio de pestaña
+                    </span>
+                  </div>
+                </div>
+                {orderedTimeline.length > visibleTimeline.length && (
+                  <p className="text-[10px] text-[#9297a4]">
+                    Se muestran los {visibleTimeline.length} eventos más recientes de{' '}
+                    {orderedTimeline.length}.
+                  </p>
+                )}
+                <div
+                  className="history-flow min-h-[620px] w-full overflow-hidden rounded-xl border border-[#292c34] bg-[#11151c]"
+                  style={{ height: 'min(78vh, 1050px)' }}
+                >
+                  <ReactFlow
+                    key={`${deviceId}:${flowDirection}:${visibleTimeline.at(-1)?.id ?? 'empty'}`}
+                    edges={timelineGraph.edges}
+                    elementsSelectable={false}
+                    maxZoom={1.5}
+                    minZoom={0.3}
+                    nodes={timelineGraph.nodes}
+                    nodesConnectable={false}
+                    nodesDraggable={false}
+                    nodeTypes={historyNodeTypes}
+                    onInit={(instance) => {
+                      const latest = timelineGraph.nodes.at(-1)
+                      if (latest) {
+                        instance.setCenter(latest.position.x + 120, latest.position.y + 80, {
+                          zoom: 0.85
+                        })
+                      }
+                    }}
+                    panOnDrag
+                    zoomOnScroll
+                  >
+                    <Background
+                      color="#303744"
+                      gap={24}
+                      size={1}
+                      variant={BackgroundVariant.Dots}
+                    />
+                    <Controls showInteractive={false} />
+                    <MiniMap
+                      maskColor="rgba(13, 16, 22, 0.72)"
+                      nodeColor="#68758c"
+                      pannable
+                      zoomable
+                    />
+                  </ReactFlow>
+                </div>
+              </>
             )}
           </div>
         )}

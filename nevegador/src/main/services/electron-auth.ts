@@ -365,6 +365,14 @@ export class ElectronAuthService {
     )
   }
 
+  async clearHistoryTimeline(installationId: string): Promise<boolean> {
+    const response = await this.authenticatedRequest(
+      `/api/electron/history/timeline?installationId=${encodeURIComponent(installationId)}`,
+      { method: 'DELETE' }
+    )
+    return response !== null
+  }
+
   private async authenticatedRequest(
     path: string,
     init: { method: string; headers?: Record<string, string>; body?: string }

@@ -3,6 +3,7 @@ package org.benchmark.controller.history;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -173,6 +174,42 @@ public class BrowserHistoryController {
             return event;
         }).toList();
         return Response.ok(Map.of("events", events)).build();
+    }
+
+    @DELETE
+    @Path("/timeline")
+    @Transactional
+    public Response clearTimeline(
+            @Context HttpHeaders headers,
+            @QueryParam("installationId") String requestedInstallationId) {
+        Optional<UserAccount> user = authenticatedUser(headers);
+        if (user.isEmpty()) return support.error(401, "Se requiere una sesión válida");
+        UUID installationId = parseUuid(requestedInstallationId);
+        if (installationId == null) return support.error(400, "El dispositivo no es válido");
+
+        int deletedEvents = entityManager.createNativeQuery("""
+                DELETE FROM browser_activity_events e
+                USING browser_sessions s, user_devices d
+                WHERE e.browser_session_id = s.id AND s.device_id = d.id
+                  AND s.user_id = :userId AND d.user_id = :userId
+                  AND d.installation_id = :installationId AND d.revoked_at IS NULL
+                """)
+                .setParameter("userId", user.get().id)
+                .setParameter("installationId", installationId)
+                .executeUpdate();
+        int deletedNavigations = entityManager.createNativeQuery("""
+                DELETE FROM browser_navigation_entries n
+                USING browser_sessions s, user_devices d
+                WHERE n.browser_session_id = s.id AND s.device_id = d.id
+                  AND s.user_id = :userId AND d.user_id = :userId
+                  AND d.installation_id = :installationId AND d.revoked_at IS NULL
+                """)
+                .setParameter("userId", user.get().id)
+                .setParameter("installationId", installationId)
+                .executeUpdate();
+        return Response.ok(Map.of(
+                "deletedEvents", deletedEvents,
+                "deletedNavigations", deletedNavigations)).build();
     }
 
     @POST

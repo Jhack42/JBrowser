@@ -1,0 +1,47 @@
+C:\Users\cacer\Downloads\test\test>pnpm create @quick-start/electron
+.../1a1e5a1cbb9-8424                     |   +8 +
+.../1a1e5a1cbb9-8424                     | Progress: resolved 8, reused 7, downloaded 1, added 8, done
+√ Project name: ... navegador
+√ Select a framework: » react
+√ Add TypeScript? ... No / Yes
+√ Add Electron updater plugin? ... No / Yes
+√ Enable Electron download mirror proxy? ... No / Yes
+
+Scaffolding project in C:\Users\cacer\Downloads\test\test\navegador...
+
+Done. Now run:
+
+  cd navegador
+  pnpm install
+  pnpm dev
+
+
+C:\Users\cacer\Downloads\test\test>
+
+
+
+para genrar vercion portable
+pnpm.cmd run build:portable
+
+
+
+git add .
+
+git commit -m "release: navegador v1.0.13"
+
+git push origin main
+
+
+mandar la nueva vercion
+
+git tag v1.0.13
+
+git push origin v1.0.13
+
+
+powershrell
+
+cd C:\GitLab-Runner
+
+
+.\gitlab-runner.exe run

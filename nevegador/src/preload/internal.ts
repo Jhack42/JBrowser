@@ -1,0 +1,156 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type {
+  BrowserHistoryAPI,
+  BrowserHomeAPI,
+  BrowserHomeShortcut,
+  HomePresentationSettings,
+  HomeDynamicWallpaperUpdate,
+  HomeTabPlaybackActivity,
+  BrowserSearchSettings,
+  BrowserPersistentWallpaperAPI
+} from './types'
+
+document.addEventListener('fullscreenchange', () => {
+  ipcRenderer.send('browser:player-fullscreen-state', document.fullscreenElement !== null)
+})
+
+const browserHistory: BrowserHistoryAPI = {
+  getPage: (query) => ipcRenderer.invoke('history:get-page', query),
+  deleteVisits: (ids) => ipcRenderer.invoke('history:delete-visits', ids),
+  clear: () => ipcRenderer.invoke('history:clear'),
+  open: (url, disposition) => ipcRenderer.invoke('history:open', url, disposition),
+  copyUrl: (url) => ipcRenderer.invoke('history:copy-url', url),
+  onUpdated: (callback) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('history:updated', listener)
+    return () => ipcRenderer.removeListener('history:updated', listener)
+  }
+}
+
+const browserHome: BrowserHomeAPI = {
+  navigate: (input) => ipcRenderer.invoke('home:navigate', input),
+  getSearchSettings: () => ipcRenderer.invoke('home:get-search-settings'),
+  setDefaultSearchEngine: (engineId) =>
+    ipcRenderer.invoke('home:set-default-search-engine', engineId),
+  onSearchSettingsUpdated: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, settings: BrowserSearchSettings): void =>
+      callback(settings)
+    ipcRenderer.on('home:search-settings-updated', listener)
+    return () => ipcRenderer.removeListener('home:search-settings-updated', listener)
+  },
+  getBookmarks: () => ipcRenderer.invoke('home:get-bookmarks'),
+  onBookmarksUpdated: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, bookmarks: BrowserHomeShortcut[]): void =>
+      callback(bookmarks)
+    ipcRenderer.on('home:bookmarks-updated', listener)
+    return () => ipcRenderer.removeListener('home:bookmarks-updated', listener)
+  },
+  getBackground: () => ipcRenderer.invoke('home:get-background'),
+  getPresentations: () => ipcRenderer.invoke('home-presentations:get-state'),
+  onPresentationsUpdated: (callback) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('home-presentations:updated', listener)
+    return () => ipcRenderer.removeListener('home-presentations:updated', listener)
+  },
+  getTabPlaybackActivity: () => ipcRenderer.invoke('home:get-tab-playback-activity'),
+  onTabPlaybackActivityChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, activity: HomeTabPlaybackActivity): void =>
+      callback(activity)
+    ipcRenderer.on('home:tab-playback-activity', listener)
+    return () => ipcRenderer.removeListener('home:tab-playback-activity', listener)
+  },
+  reportWallpaperPlayback: (wallpaperId, positionSeconds, slideIndex, activationId) =>
+    ipcRenderer.invoke(
+      'home:report-wallpaper-playback',
+      wallpaperId,
+      positionSeconds,
+      slideIndex,
+      activationId
+    ),
+  choosePresentationFolder: () => ipcRenderer.invoke('home-presentations:choose-folder'),
+  refreshPresentationFolder: () => ipcRenderer.invoke('home-presentations:refresh-folder'),
+  createPresentationCollection: (name, description) =>
+    ipcRenderer.invoke('home-presentations:create-collection', name, description),
+  updatePresentationCollection: (id, name, description) =>
+    ipcRenderer.invoke('home-presentations:update-collection', id, name, description),
+  deletePresentationCollection: (id) =>
+    ipcRenderer.invoke('home-presentations:delete-collection', id),
+  addPresentationImages: (collectionId) =>
+    ipcRenderer.invoke('home-presentations:add-images', collectionId),
+  removePresentationImage: (collectionId, imageId) =>
+    ipcRenderer.invoke('home-presentations:remove-image', collectionId, imageId),
+  reorderPresentationImages: (collectionId, imageIds) =>
+    ipcRenderer.invoke('home-presentations:reorder-images', collectionId, imageIds),
+  setPresentationSettings: (settings: HomePresentationSettings) =>
+    ipcRenderer.invoke('home-presentations:set-settings', settings),
+  getPresentationImage: (source, imageId, collectionId, thumbnail) =>
+    ipcRenderer.invoke('home-presentations:get-image', source, imageId, collectionId, thumbnail),
+  addDynamicWallpapers: (paths) => ipcRenderer.invoke('home-wallpapers:add-files', paths),
+  chooseDynamicWallpaperFiles: () => ipcRenderer.invoke('home-wallpapers:choose-files'),
+  addDroppedDynamicWallpapers: (files) =>
+    ipcRenderer.invoke(
+      'home-wallpapers:add-files',
+      files.map((file) => webUtils.getPathForFile(file))
+    ),
+  addRemoteWallpaper: (url, name) => ipcRenderer.invoke('home-wallpapers:add-remote', url, name),
+  addPresentationWallpaper: (source, collectionId) =>
+    ipcRenderer.invoke('home-wallpapers:add-presentation', source, collectionId),
+  removeDynamicWallpaper: (id) => ipcRenderer.invoke('home-wallpapers:remove', id),
+  setActiveDynamicWallpaper: (id) => ipcRenderer.invoke('home-wallpapers:set-active', id),
+  updateDynamicWallpaper: (id, updates: HomeDynamicWallpaperUpdate) =>
+    ipcRenderer.invoke('home-wallpapers:update', id, updates),
+  getDynamicWallpaperAsset: (id, thumbnail) =>
+    ipcRenderer.invoke('home-wallpapers:get-asset', id, thumbnail),
+  onDynamicWallpaperError: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, message: string): void => callback(message)
+    ipcRenderer.on('home-wallpapers:error', listener)
+    return () => ipcRenderer.removeListener('home-wallpapers:error', listener)
+  }
+}
+
+const browserPersistentWallpaper: BrowserPersistentWallpaperAPI = {
+  getPresentations: () => ipcRenderer.invoke('persistent-wallpaper:get-presentations'),
+  onPresentationsUpdated: (callback) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('persistent-wallpaper:presentations-updated', listener)
+    return () => ipcRenderer.removeListener('persistent-wallpaper:presentations-updated', listener)
+  },
+  getPlaybackActivity: () => ipcRenderer.invoke('persistent-wallpaper:get-activity'),
+  onPlaybackActivityChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, activity: HomeTabPlaybackActivity): void =>
+      callback(activity)
+    ipcRenderer.on('persistent-wallpaper:activity', listener)
+    return () => ipcRenderer.removeListener('persistent-wallpaper:activity', listener)
+  },
+  reportError: (message) => ipcRenderer.invoke('persistent-wallpaper:report-error', message)
+}
+
+const currentUrl = new URL(window.location.href)
+const isPersistentWallpaperPlayerPage =
+  window.top === window &&
+  currentUrl.protocol === 'navegador:' &&
+  currentUrl.hostname === 'home' &&
+  (currentUrl.pathname === '' || currentUrl.pathname === '/') &&
+  currentUrl.search === '?persistent-wallpaper-player=1' &&
+  !currentUrl.hash
+const isTopLevelInternalPage =
+  window.top === window &&
+  currentUrl.protocol === 'navegador:' &&
+  (currentUrl.hostname === 'history' || currentUrl.hostname === 'home') &&
+  (currentUrl.pathname === '' || currentUrl.pathname === '/') &&
+  !currentUrl.search &&
+  !currentUrl.hash
+
+if (isPersistentWallpaperPlayerPage && process.contextIsolated) {
+  contextBridge.exposeInMainWorld('browserPersistentWallpaper', browserPersistentWallpaper)
+} else if (isPersistentWallpaperPlayerPage) {
+  Object.assign(window, { browserPersistentWallpaper })
+} else if (isTopLevelInternalPage && process.contextIsolated) {
+  if (currentUrl.hostname === 'history') {
+    contextBridge.exposeInMainWorld('browserHistory', browserHistory)
+  } else {
+    contextBridge.exposeInMainWorld('browserHome', browserHome)
+  }
+} else if (isTopLevelInternalPage) {
+  Object.assign(window, currentUrl.hostname === 'history' ? { browserHistory } : { browserHome })
+}

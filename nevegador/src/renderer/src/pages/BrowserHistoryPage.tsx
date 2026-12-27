@@ -621,7 +621,13 @@ export default function BrowserHistoryPage(): React.JSX.Element {
   const groups = useMemo(() => groupVisits(visits, new Date()), [visits])
   const orderedTimeline = useMemo(
     () =>
-      [...timelineEvents].sort((a, b) => a.occurredAt - b.occurredAt || a.id.localeCompare(b.id)),
+      [...timelineEvents].sort((a, b) => {
+        if (a.sessionId === b.sessionId) {
+          if (a.type === 'session_started' && b.type !== 'session_started') return -1
+          if (b.type === 'session_started' && a.type !== 'session_started') return 1
+        }
+        return a.occurredAt - b.occurredAt || a.id.localeCompare(b.id)
+      }),
     [timelineEvents]
   )
   const visibleTimeline = useMemo(() => orderedTimeline.slice(-200), [orderedTimeline])
@@ -721,25 +727,8 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       laneIndexAtEvent.set(event.id, laneIndex >= 0 ? laneIndex : 0)
       laneCountAtEvent.set(event.id, activeTabs.length)
       if (event.type === 'tab_closed') {
-        const closeBoundaries: { pair: string; x: number; y: number }[] = []
-        for (let activeIndex = 1; activeIndex < activeTabs.length; activeIndex += 1) {
-          const leftTabId = activeTabs[activeIndex - 1]
-          const rightTabId = activeTabs[activeIndex]
-          const pair = [leftTabId, rightTabId].sort().join('::')
-          const activeCount = activeTabs.length
-          const leftCenter = 119 + (activeIndex - 1 - (activeCount - 1) / 2) * 290
-          const rightCenter = 119 + (activeIndex - (activeCount - 1) / 2) * 290
-          const leftHorizontal = 95 + (activeIndex - 1 - (activeCount - 1) / 2) * 190
-          const rightHorizontal = 95 + (activeIndex - (activeCount - 1) / 2) * 190
-          closeBoundaries.push({
-            pair,
-            x: (leftCenter + rightCenter) / 2,
-            y: (leftHorizontal + rightHorizontal) / 2
-          })
-        }
         const closedIndex = activeTabs.indexOf(tabId)
         if (closedIndex >= 0) activeTabs.splice(closedIndex, 1)
-        gridBoundaryAtEvent.set(`${event.id}:before-close`, closeBoundaries)
       }
       const boundaries: { pair: string; x: number; y: number }[] = []
       for (let activeIndex = 1; activeIndex < activeTabs.length; activeIndex += 1) {
@@ -768,14 +757,43 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       )
       .map(([tabId]) => tabId)
     const stableLaneCount = Math.max(orderedLaneIds.length, 1)
+    const stableLaneCanvasCenterX =
+      15 + (Math.max(stableLaneCount * 290 - 20, 260) / 2)
+    const stableLaneCanvasCenterY =
+      15 + (Math.max(stableLaneCount * 190 - 20, 170) / 2)
     for (const event of usableTimeline) {
       if (!event.tabId || isSessionBoundaryEvent(event)) continue
       const laneIndex = orderedLaneIds.indexOf(event.tabId)
       const stableLaneIndex = laneIndex >= 0 ? laneIndex : 0
       const centeredLaneIndex = stableLaneIndex - (stableLaneCount - 1) / 2
-      laneAtEvent.set(event.id, 119 + centeredLaneIndex * 290)
+      laneAtEvent.set(event.id, stableLaneCanvasCenterX + centeredLaneIndex * 290)
       laneIndexAtEvent.set(event.id, stableLaneIndex)
       laneCountAtEvent.set(event.id, stableLaneCount)
+    }
+    if (stableLaneCount > 1) {
+      const stableBoundaries: { pair: string; x: number; y: number }[] = []
+      for (let laneIndex = 1; laneIndex < stableLaneCount; laneIndex += 1) {
+        const leftLaneIndex = laneIndex - 1
+        const rightLaneIndex = laneIndex
+        const leftTabId = orderedLaneIds[leftLaneIndex] ?? ''
+        const rightTabId = orderedLaneIds[rightLaneIndex] ?? ''
+        const pair = [leftTabId, rightTabId].sort().join('::')
+        const leftCenteredLaneIndex = leftLaneIndex - (stableLaneCount - 1) / 2
+        const rightCenteredLaneIndex = rightLaneIndex - (stableLaneCount - 1) / 2
+        const leftX = stableLaneCanvasCenterX + leftCenteredLaneIndex * 290
+        const rightX = stableLaneCanvasCenterX + rightCenteredLaneIndex * 290
+        const leftY = stableLaneCanvasCenterY + leftCenteredLaneIndex * 190
+        const rightY = stableLaneCanvasCenterY + rightCenteredLaneIndex * 190
+        stableBoundaries.push({
+          pair,
+          x: (leftX + rightX) / 2,
+          y: (leftY + rightY) / 2
+        })
+      }
+      for (const event of usableTimeline) {
+        if (isSessionBoundaryEvent(event)) continue
+        gridBoundaryAtEvent.set(event.id, stableBoundaries)
+      }
     }
 
     const eventsByDay = new Map<string, BrowserActivityEvent[]>()
@@ -785,6 +803,17 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       const dayEvents = eventsByDay.get(dayId) ?? []
       dayEvents.push(event)
       eventsByDay.set(dayId, dayEvents)
+    }
+    for (const dayEvents of eventsByDay.values()) {
+      dayEvents.sort((a, b) => {
+        if (a.sessionId === b.sessionId) {
+          if (a.type === 'session_started' && b.type !== 'session_started') return -1
+          if (b.type === 'session_started' && a.type !== 'session_started') return 1
+          if (startupOpenIds.has(a.id) && !startupOpenIds.has(b.id)) return -1
+          if (startupOpenIds.has(b.id) && !startupOpenIds.has(a.id)) return 1
+        }
+        return a.occurredAt - b.occurredAt || a.id.localeCompare(b.id)
+      })
     }
 
     const vertical = flowDirection === 'TB' || flowDirection === 'BT'
@@ -848,6 +877,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
             }
             displayIndexByEventId.set(nextEvent.id, startupRow)
           }
+          displayCursor = startupRow + 1
         }
         displayCursor = Math.max(displayCursor, (displayIndexByEventId.get(event.id) ?? 0) + 1)
       }
@@ -872,7 +902,10 @@ export default function BrowserHistoryPage(): React.JSX.Element {
         const laneCenterX = event.tabId ? laneAtEvent.get(event.id) : undefined
         const laneIndex = laneIndexAtEvent.get(event.id) ?? 0
         const laneCount = laneCountAtEvent.get(event.id) ?? 1
-        const laneCenterY = 95 + (laneIndex - (laneCount - 1) / 2) * 190
+        const laneCanvasCenterY =
+          15 + (Math.max(laneCount * 190 - 20, 170) / 2)
+        const laneCenterY =
+          laneCanvasCenterY + (laneIndex - (laneCount - 1) / 2) * 190
         if (event.type === 'tab_opened' || event.type === 'tab_closed') {
           const lifecycleWidth = vertical ? 238 : 180
           const lifecycleHeight = 44
@@ -1384,12 +1417,9 @@ export default function BrowserHistoryPage(): React.JSX.Element {
                     nodesDraggable={false}
                     nodeTypes={historyNodeTypes}
                     onInit={(instance) => {
-                      const latest = timelineGraph.nodes.at(-1)
-                      if (latest) {
-                        instance.setCenter(latest.position.x + 120, latest.position.y + 80, {
-                          zoom: 0.85
-                        })
-                      }
+                      window.requestAnimationFrame(() => {
+                        instance.fitView({ padding: 0.08, maxZoom: 1 })
+                      })
                     }}
                     panOnDrag
                     zoomOnScroll

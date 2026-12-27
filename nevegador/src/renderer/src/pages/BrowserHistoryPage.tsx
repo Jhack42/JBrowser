@@ -51,6 +51,7 @@ function getActivityLabel(event: BrowserActivityEvent): string {
     case 'tab_reordered':
       return 'Se movió la pestaña'
     case 'navigation':
+      if (event.navigationSource === 'automatic') return 'Navegación interna'
       return 'Navegación en la pestaña'
     case 'page_reloaded':
       return 'Se recargó la página'
@@ -135,12 +136,14 @@ function HistoryFlowEventNode({ data }: NodeProps<HistoryFlowNode>): React.JSX.E
     <article className="w-[238px] rounded-xl border border-[#3b4352] bg-[#1b2029] p-3 text-[#e8eaf0] shadow-[0_8px_24px_rgb(0,0,0,0.28)]">
       <Handle position={data.targetPosition} type="target" />
       <div className="flex items-start justify-between gap-2">
-        <strong className="min-w-0 text-[11px] font-semibold leading-4">
-          {getActivityLabel(event)}
-        </strong>
+        {getActivityLabel(event) && (
+          <strong className="min-w-0 text-[11px] font-semibold leading-4">
+            {getActivityLabel(event)}
+          </strong>
+        )}
         <time className="shrink-0 text-[10px] tabular-nums text-[#9ca5b5]">{time}</time>
       </div>
-      {event.title && (
+      {event.navigationSource !== 'automatic' && event.title && (
         <p className="mt-2 truncate text-[11px] text-[#d9deea]" title={event.title}>
           {event.title}
         </p>
@@ -906,6 +909,9 @@ export default function BrowserHistoryPage(): React.JSX.Element {
           15 + (Math.max(laneCount * 190 - 20, 170) / 2)
         const laneCenterY =
           laneCanvasCenterY + (laneIndex - (laneCount - 1) / 2) * 190
+        if (event.type === 'navigation' && event.navigationSource === 'automatic') {
+          return
+        }
         if (event.type === 'tab_opened' || event.type === 'tab_closed') {
           const lifecycleWidth = vertical ? 238 : 180
           const lifecycleHeight = 44
@@ -1090,27 +1096,32 @@ export default function BrowserHistoryPage(): React.JSX.Element {
         zIndex: 40
       })
     })
-    for (let index = 1; index < usableTimeline.length; index += 1) {
-      const event = usableTimeline[index]
-      const previousEvent = usableTimeline[index - 1]
+    const drawableTimeline = usableTimeline.filter(
+      (event) =>
+        !isSessionBoundaryEvent(event) &&
+        event.type !== 'tab_opened' &&
+        event.type !== 'tab_closed' &&
+        !(
+          event.type === 'navigation' &&
+          event.navigationSource === 'automatic'
+        )
+    )
+    for (let index = 1; index < drawableTimeline.length; index += 1) {
+      const event = drawableTimeline[index]
+      const previousEvent = drawableTimeline[index - 1]
       if (isSessionBoundaryEvent(previousEvent) || isSessionBoundaryEvent(event)) continue
-      if (
-        event.type === 'tab_activated' &&
-        previousEvent.type === 'tab_opened' &&
-        previousEvent.tabId === event.tabId
-      )
-        continue
-      if (
-        previousEvent.type === 'tab_opened' ||
-        previousEvent.type === 'tab_closed' ||
-        event.type === 'tab_opened' ||
-        event.type === 'tab_closed'
-      )
-        continue
       const sameTab =
         previousEvent.tabId === event.tabId &&
         (event.tabId !== null || previousEvent.sessionId === event.sessionId)
-      const automatic = event.type === 'navigation' && event.navigationSource === 'automatic'
+      const previousIndex = usableTimeline.indexOf(previousEvent)
+      const currentIndex = usableTimeline.indexOf(event)
+      const automatic = usableTimeline
+        .slice(previousIndex + 1, currentIndex)
+        .some(
+          (betweenEvent) =>
+            betweenEvent.type === 'navigation' &&
+            betweenEvent.navigationSource === 'automatic'
+        )
       edges.push({
         id: `${previousEvent.id}->${event.id}`,
         source: previousEvent.id,
@@ -1134,10 +1145,10 @@ export default function BrowserHistoryPage(): React.JSX.Element {
           : {}),
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: automatic ? '#72d8ff' : sameTab ? '#72a9ff' : '#c39bff'
+          color: automatic ? '#ff9f43' : sameTab ? '#72a9ff' : '#c39bff'
         },
         style: {
-          stroke: automatic ? '#72d8ff' : sameTab ? '#72a9ff' : '#c39bff',
+          stroke: automatic ? '#ff9f43' : sameTab ? '#72a9ff' : '#c39bff',
           strokeWidth: 2,
           ...(automatic ? { strokeDasharray: '2 6' } : sameTab ? {} : { strokeDasharray: '5 4' })
         }
@@ -1385,6 +1396,10 @@ export default function BrowserHistoryPage(): React.JSX.Element {
                     <span className="inline-flex items-center gap-1.5">
                       <span className="h-0.5 w-4 border-t-2 border-dashed border-[#c39bff]" />
                       Cambio de pestaña
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-0.5 w-4 bg-[#ff9f43]" />
+                      Cambio interno automático
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <span className="history-legend-dot history-legend-dot--opened" />

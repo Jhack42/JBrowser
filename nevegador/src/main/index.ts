@@ -2243,10 +2243,16 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
         broadcastHistoryUpdated()
       }
       tab.historyEntryIndex = entryIndex
-      updateTab(getOwner(), tab, {
+      const owner = getOwner()
+      updateTab(owner, tab, {
         url: isHomeUrl(url) ? HOME_URL : url,
         canGoBack: contents.navigationHistory.canGoBack(),
         canGoForward: contents.navigationHistory.canGoForward()
+      })
+      recordHistoryActivity(owner, 'navigation', tab, {
+        url,
+        title: contents.getTitle() || tab.state.title,
+        navigationSource: 'automatic'
       })
     }
   })

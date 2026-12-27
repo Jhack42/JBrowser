@@ -3,6 +3,7 @@ package com.example.myapplication.browser.data
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Environment
 import com.example.myapplication.browser.model.BrowserBookmark
@@ -17,7 +18,13 @@ class BrowserRepository(context: Context) {
 
     fun history(): List<HistoryEntry> = readArray("history").mapNotNull { value ->
         runCatching {
-            HistoryEntry(value.getLong("id"), value.getString("url"), value.optString("title"), value.getLong("visitedAt"))
+            HistoryEntry(
+                value.getLong("id"),
+                value.getString("url"),
+                value.optString("title"),
+                value.getLong("visitedAt"),
+                value.optString("faviconUrl").takeIf { it.isNotBlank() }
+            )
         }.getOrNull()
     }.sortedByDescending { it.visitedAt }
 
@@ -25,11 +32,67 @@ class BrowserRepository(context: Context) {
         val entries = history().filterNot { it.url == entry.url }.take(199).toMutableList()
         entries.add(0, entry)
         preferences.edit().putString("history", JSONArray().apply {
-            entries.forEach { put(JSONObject().put("id", it.id).put("url", it.url).put("title", it.title).put("visitedAt", it.visitedAt)) }
+            entries.forEach {
+                put(JSONObject()
+                    .put("id", it.id)
+                    .put("url", it.url)
+                    .put("title", it.title)
+                    .put("visitedAt", it.visitedAt)
+                    .put("faviconUrl", it.faviconUrl.orEmpty()))
+            }
         }.toString()).apply()
     }
 
+    fun updateHistoryFavicon(url: String, faviconUrl: String) {
+        val entries = history().map { entry ->
+            if (entry.url == url) entry.copy(faviconUrl = faviconUrl) else entry
+        }
+        preferences.edit().putString("history", JSONArray().apply {
+            entries.forEach {
+                put(JSONObject()
+                    .put("id", it.id)
+                    .put("url", it.url)
+                    .put("title", it.title)
+                    .put("visitedAt", it.visitedAt)
+                    .put("faviconUrl", it.faviconUrl.orEmpty()))
+            }
+        }.toString()).apply()
+    }
+
+    fun cacheFavicon(url: String, bitmap: Bitmap): String? = runCatching {
+        val host = Uri.parse(url).host ?: return@runCatching null
+        val file = java.io.File(appContext.cacheDir, "favicons/${host.hashCode().toUInt().toString(16)}.png")
+        file.parentFile?.mkdirs()
+        file.outputStream().use { output ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+        }
+        Uri.fromFile(file).toString()
+    }.getOrNull()
+
+    fun cacheTabPreview(tabId: Long, bitmap: Bitmap): String? = runCatching {
+        val file = java.io.File(appContext.cacheDir, "tab-previews/$tabId.jpg")
+        file.parentFile?.mkdirs()
+        file.outputStream().use { output ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)
+        }
+        Uri.fromFile(file).toString()
+    }.getOrNull()
+
     fun clearHistory() = preferences.edit().remove("history").apply()
+
+    fun removeHistoryEntry(id: Long) {
+        val entries = history().filterNot { it.id == id }
+        preferences.edit().putString("history", JSONArray().apply {
+            entries.forEach {
+                put(JSONObject()
+                    .put("id", it.id)
+                    .put("url", it.url)
+                    .put("title", it.title)
+                    .put("visitedAt", it.visitedAt)
+                    .put("faviconUrl", it.faviconUrl.orEmpty()))
+            }
+        }.toString()).apply()
+    }
 
     fun bookmarks(): List<BrowserBookmark> = readArray("bookmarks").mapNotNull { value ->
         runCatching { BrowserBookmark(value.getString("url"), value.optString("title")) }.getOrNull()

@@ -909,9 +909,6 @@ export default function BrowserHistoryPage(): React.JSX.Element {
           15 + (Math.max(laneCount * 190 - 20, 170) / 2)
         const laneCenterY =
           laneCanvasCenterY + (laneIndex - (laneCount - 1) / 2) * 190
-        if (event.type === 'navigation' && event.navigationSource === 'automatic') {
-          return
-        }
         if (event.type === 'tab_opened' || event.type === 'tab_closed') {
           const lifecycleWidth = vertical ? 238 : 180
           const lifecycleHeight = 44
@@ -1100,11 +1097,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       (event) =>
         !isSessionBoundaryEvent(event) &&
         event.type !== 'tab_opened' &&
-        event.type !== 'tab_closed' &&
-        !(
-          event.type === 'navigation' &&
-          event.navigationSource === 'automatic'
-        )
+        event.type !== 'tab_closed'
     )
     for (let index = 1; index < drawableTimeline.length; index += 1) {
       const event = drawableTimeline[index]
@@ -1115,13 +1108,24 @@ export default function BrowserHistoryPage(): React.JSX.Element {
         (event.tabId !== null || previousEvent.sessionId === event.sessionId)
       const previousIndex = usableTimeline.indexOf(previousEvent)
       const currentIndex = usableTimeline.indexOf(event)
-      const automatic = usableTimeline
+      const isAutomaticEvent =
+        event.type === 'navigation' && event.navigationSource === 'automatic'
+      const isManualNavigationEvent =
+        event.type === 'navigation' && event.navigationSource === 'manual'
+      const containsAutomaticEvent = usableTimeline
         .slice(previousIndex + 1, currentIndex)
         .some(
           (betweenEvent) =>
             betweenEvent.type === 'navigation' &&
             betweenEvent.navigationSource === 'automatic'
         )
+      const automatic = isAutomaticEvent || (sameTab && containsAutomaticEvent)
+      const manualSameTab =
+        sameTab ||
+        (isManualNavigationEvent &&
+          previousEvent.tabId !== null &&
+          previousEvent.tabId === event.tabId)
+      const tabSwitch = event.type === 'tab_activated' && !sameTab
       edges.push({
         id: `${previousEvent.id}->${event.id}`,
         source: previousEvent.id,
@@ -1145,12 +1149,30 @@ export default function BrowserHistoryPage(): React.JSX.Element {
           : {}),
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: automatic ? '#ff9f43' : sameTab ? '#72a9ff' : '#c39bff'
+          color: automatic
+            ? '#ff9f43'
+            : manualSameTab
+              ? '#72a9ff'
+              : tabSwitch
+                ? '#c39bff'
+                : '#72a9ff'
         },
         style: {
-          stroke: automatic ? '#ff9f43' : sameTab ? '#72a9ff' : '#c39bff',
+          stroke: automatic
+            ? '#ff9f43'
+            : manualSameTab
+              ? '#72a9ff'
+              : tabSwitch
+                ? '#c39bff'
+                : '#72a9ff',
           strokeWidth: 2,
-          ...(automatic ? { strokeDasharray: '2 6' } : sameTab ? {} : { strokeDasharray: '5 4' })
+          ...(automatic
+            ? { strokeDasharray: '2 6' }
+            : manualSameTab
+              ? {}
+              : tabSwitch
+                ? { strokeDasharray: '5 4' }
+                : {})
         }
       })
     }

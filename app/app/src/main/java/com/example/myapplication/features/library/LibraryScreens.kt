@@ -63,7 +63,13 @@ fun HistoryScreen(viewModel: BrowserViewModel, onBack: () -> Unit, onOpenUrl: (S
     }) {
         if (history.isEmpty()) EmptyLibrary("Tu historial está limpio", "Las páginas que visites quedarán guardadas aquí.", Icons.Outlined.History)
         else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            items(history, key = { it.id }) { entry -> HistoryRow(entry) { onOpenUrl(entry.url) } }
+            items(history, key = { it.id }) { entry ->
+                HistoryRow(
+                    entry = entry,
+                    onClick = { onOpenUrl(entry.url) },
+                    onRemove = { viewModel.removeHistoryEntry(entry.id) }
+                )
+            }
         }
     }
     if (confirmClear) AlertDialog(
@@ -101,10 +107,22 @@ fun DownloadsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-fun SettingsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
+fun SettingsScreen(
+    viewModel: BrowserViewModel,
+    onBack: () -> Unit,
+    authEmail: String,
+    onLogout: () -> Unit,
+) {
     val state by viewModel.uiState.collectAsState()
     LibraryScaffold("Configuración", Icons.Outlined.Settings, onBack) {
         Column(Modifier.fillMaxSize().padding(horizontal = 19.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Cuenta", style = MaterialTheme.typography.titleLarge)
+                Text(authEmail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
+                    Text("Cerrar sesión")
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Apariencia", style = MaterialTheme.typography.titleLarge)
                 Text("Elige el aspecto que acompaña tu navegación.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -170,15 +188,18 @@ private fun EmptyLibrary(title: String, description: String, icon: ImageVector) 
 }
 
 @Composable
-private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit) {
+private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, onRemove: () -> Unit) {
     Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SiteFavicon(entry.url)
+            SiteFavicon(entry.url, faviconUrl = entry.faviconUrl)
             Column(Modifier.weight(1f)) {
                 Text(entry.title.ifBlank { entry.url }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(entry.url.removePrefix("https://").removePrefix("http://"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(DateUtils.getRelativeTimeSpanString(entry.visitedAt).toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = onRemove, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.Outlined.DeleteOutline, "Eliminar del historial", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

@@ -2,32 +2,39 @@ package com.example.myapplication.features.browser
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.webkit.PermissionRequest
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,8 +43,10 @@ import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -56,6 +65,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -72,19 +82,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import coil3.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.core.content.ContextCompat
 import com.example.myapplication.browser.engine.BrowserEngine
 import com.example.myapplication.browser.model.BrowserTab
+import com.example.myapplication.browser.model.BrowserTabGroup
 import com.example.myapplication.browser.tabs.BrowserViewModel
 import com.example.myapplication.features.home.HomeScreen
 import com.example.myapplication.features.search.AddressBar
+
+private data class LinkContextMenuData(
+    val url: String,
+    val title: String?,
+    val text: String?
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,8 +118,13 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
     val scope = rememberCoroutineScope()
     var showTabs by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var showCreateGroup by remember { mutableStateOf(false) }
+    var tabSearch by remember { mutableStateOf("") }
+    var linkMenu by remember { mutableStateOf<LinkContextMenuData?>(null) }
+    var previewLink by remember { mutableStateOf<String?>(null) }
     var webPermissionRequest by remember { mutableStateOf<PermissionRequest?>(null) }
     val context = LocalContext.current
+    val window = (context as? androidx.activity.ComponentActivity)?.window
     val webPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         val pending = webPermissionRequest
         if (pending != null) {
@@ -112,43 +137,25 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
     }
     val active = state.activeTab
 
+    LaunchedEffect(showTabs, active.id) {
+        if (showTabs && active.url.isNotBlank()) {
+            delay(180)
+            webViews[active.id]?.let { view ->
+                window?.let { activityWindow ->
+                    view.post { viewModel.captureTabPreview(active.id, view, activityWindow) }
+                }
+            }
+        }
+    }
+
     BackHandler(enabled = active.canGoBack) { webViews[active.id]?.goBack() }
     Scaffold(snackbarHost = { SnackbarHost(snackbars) }, containerColor = MaterialTheme.colorScheme.background) { inset ->
         Column(Modifier.fillMaxSize().padding(inset)) {
-            BrowserTopBar(
-                tabCount = state.tabs.size,
-                tabs = state.tabs,
-                activeTabId = active.id,
-                onSelectTab = viewModel::selectTab,
-                onCloseTab = viewModel::closeTab,
-                onShowTabs = { showTabs = true },
-                onShowMenu = { showMenu = true }
-            )
             AddressBar(active, isBookmarked, onSubmit = viewModel::navigate)
             AnimatedVisibility(active.isLoading, enter = fadeIn(), exit = fadeOut()) {
                 androidx.compose.material3.LinearProgressIndicator(progress = { active.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp))
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                BrowserEngine(
-                    tabs = state.tabs,
-                    activeTabId = active.id,
-                    javaScriptEnabled = state.javaScriptEnabled,
-                    onPageState = viewModel::updatePage,
-                    onDownload = { url, userAgent, disposition, mime ->
-                        viewModel.queueDownload(url, userAgent, disposition, mime)
-                        scope.launch { snackbars.showSnackbar("La descarga empezó") }
-                    },
-                    onWebPermissionRequest = { request ->
-                        if (webPermissionRequest == null) webPermissionRequest = request else runCatching { request.deny() }
-                    },
-                    onWebViewReady = { id, view ->
-                        if (view == null) webViews.remove(id) else {
-                            webViews[id] = view
-                            viewModel.restoreWebViewState(id, view)
-                        }
-                    },
-                    onStateSaved = viewModel::saveWebViewState
-                )
                 if (active.url.isBlank()) {
                     HomeScreen(
                         bookmarks = bookmarks,
@@ -156,9 +163,45 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
                         onOpenUrl = viewModel::navigate,
                         onOpenBookmarks = { openDestination("bookmarks") },
                         onOpenHistory = { openDestination("history") },
-                        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).zIndex(1f)
+                        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                    )
+                } else {
+                    BrowserEngine(
+                        tabs = state.tabs,
+                        activeTabId = active.id,
+                        javaScriptEnabled = state.javaScriptEnabled,
+                        onPageState = viewModel::updatePage,
+                        onFavicon = viewModel::updateFavicon,
+                        onDownload = { url, userAgent, disposition, mime ->
+                            viewModel.queueDownload(url, userAgent, disposition, mime)
+                            scope.launch { snackbars.showSnackbar("La descarga empezó") }
+                        },
+                        onWebPermissionRequest = { request ->
+                            if (webPermissionRequest == null) webPermissionRequest = request else runCatching { request.deny() }
+                        },
+                        onWebViewReady = { id, view ->
+                            if (view == null) webViews.remove(id) else {
+                                webViews[id] = view
+                                viewModel.restoreWebViewState(id, view)
+                            }
+                        },
+                        onStateSaved = viewModel::saveWebViewState,
+                        onLinkLongPress = { url, title, text ->
+                            linkMenu = LinkContextMenuData(url, title, text)
+                        }
                     )
                 }
+            }
+            val activeGroupTabs = active.groupId?.let { groupId ->
+                state.tabs.filter { it.groupId == groupId }
+            }.orEmpty()
+            if (activeGroupTabs.isNotEmpty()) {
+                GroupTabStrip(
+                    tabs = activeGroupTabs,
+                    activeTabId = active.id,
+                    onSelectTab = viewModel::selectTab,
+                    onNewTab = viewModel::newTab
+                )
             }
             BrowserControls(
                 tab = active,
@@ -175,21 +218,127 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
     }
 
     if (showTabs) {
-        ModalBottomSheet(onDismissRequest = { showTabs = false }, containerColor = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.fillMaxWidth().padding(bottom = 26.dp)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 23.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        TabOverviewSheet(
+            tabs = state.tabs,
+            groups = state.tabGroups,
+            activeTabId = active.id,
+            search = tabSearch,
+            onSearchChange = { tabSearch = it },
+            onDismiss = { showTabs = false },
+            onSelectTab = { viewModel.selectTab(it); showTabs = false },
+            onCloseTab = viewModel::closeTab,
+            onNewTab = { viewModel.newTab(); showTabs = false },
+            onCreateGroup = { showCreateGroup = true }
+        )
+    }
+    if (showCreateGroup) {
+        CreateTabGroupDialog(
+            onDismiss = { showCreateGroup = false },
+            onConfirm = { name ->
+                viewModel.createTabGroup(name)
+                showCreateGroup = false
+            }
+        )
+    }
+    linkMenu?.let { link ->
+        ModalBottomSheet(
+            onDismissRequest = { linkMenu = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 21.dp).padding(bottom = 25.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                Uri.parse(link.url).host.orEmpty().firstOrNull()?.uppercase() ?: "W",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                            )
+                        }
+                    }
                     Column(Modifier.weight(1f)) {
-                        Text("Tus pestañas", style = MaterialTheme.typography.headlineMedium)
-                        Text("${state.tabs.size} abiertas", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Surface(onClick = { viewModel.newTab(); showTabs = false }, color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
-                        Icon(Icons.Outlined.Add, "Nueva pestaña", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(10.dp).size(22.dp))
+                        Text(link.title?.takeIf(String::isNotBlank) ?: "Enlace", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(link.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                state.tabs.forEach { tab ->
-                    TabSheetItem(tab, tab.id == active.id, onSelect = { viewModel.selectTab(tab.id); showTabs = false }, onClose = { viewModel.closeTab(tab.id) })
+                Spacer(Modifier.height(12.dp))
+                SheetAction("Abrir en una pestaña nueva", Icons.Outlined.Add) {
+                    viewModel.openLink(link.url)
+                    linkMenu = null
                 }
+                SheetAction("Abrir en pestaña nueva en grupo", Icons.Outlined.Layers) {
+                    viewModel.openLink(link.url, inNewGroup = true)
+                    linkMenu = null
+                }
+                SheetAction("Abrir en pestaña de incógnito", Icons.Outlined.Refresh) {
+                    viewModel.openLink(link.url, incognito = true)
+                    linkMenu = null
+                }
+                SheetAction("Obtener vista previa de la página", Icons.Outlined.Search) {
+                    previewLink = link.url
+                    linkMenu = null
+                }
+                SheetAction("Copiar dirección del vínculo", Icons.Outlined.Add) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Dirección", link.url))
+                    linkMenu = null
+                }
+                SheetAction("Copiar enlace limpio", Icons.Outlined.Add) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clean = Uri.parse(link.url).buildUpon().clearQuery().build().toString()
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Enlace limpio", clean))
+                    linkMenu = null
+                }
+                link.text?.takeIf(String::isNotBlank)?.let { text ->
+                    SheetAction("Copiar texto del vínculo", Icons.Outlined.Add) {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Texto", text))
+                        linkMenu = null
+                    }
+                }
+                SheetAction("Descargar vínculo", Icons.Outlined.Add) {
+                    viewModel.queueDownload(link.url, null, null, null)
+                    linkMenu = null
+                }
+                SheetAction("Agregar a la Lista de lectura", Icons.Outlined.BookmarkBorder) {
+                    viewModel.addBookmarkLink(link.url, link.title ?: Uri.parse(link.url).host.orEmpty())
+                    linkMenu = null
+                }
+                SheetAction("Compartir vínculo", Icons.Outlined.MoreHoriz) {
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, link.url)
+                        putExtra(Intent.EXTRA_SUBJECT, link.title)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Compartir vínculo"))
+                    linkMenu = null
+                }
+            }
+        }
+    }
+    previewLink?.let { url ->
+        ModalBottomSheet(
+            onDismissRequest = { previewLink = null },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                Text(url, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(8.dp))
+                AndroidView(
+                    factory = { viewContext ->
+                        WebView(viewContext).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            loadUrl(url)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(460.dp).clip(RoundedCornerShape(18.dp))
+                )
             }
         }
     }
@@ -256,29 +405,50 @@ private fun platformPermissionFor(resource: String): String? = when (resource) {
 }
 
 @Composable
-private fun BrowserTopBar(tabCount: Int, tabs: List<BrowserTab>, activeTabId: Long, onSelectTab: (Long) -> Unit, onCloseTab: (Long) -> Unit, onShowTabs: () -> Unit, onShowMenu: () -> Unit) {
-    Column {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 11.dp, top = 11.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(color = MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(11.dp), modifier = Modifier.size(29.dp)) {
-                Box(contentAlignment = Alignment.Center) { Text("J", color = MaterialTheme.colorScheme.onPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
-            }
-            Spacer(Modifier.width(9.dp))
-            Text("JBrowser", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            TextButton(onClick = onShowTabs, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)) {
-                Icon(Icons.Outlined.Tab, null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(4.dp)); Text(tabCount.toString())
-            }
-            IconButton(onClick = onShowMenu, modifier = Modifier.size(40.dp)) { Icon(Icons.Outlined.MoreHoriz, "Más opciones") }
-        }
-        if (tabs.size > 1) {
-            LazyRow(contentPadding = PaddingValues(start = 19.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                items(tabs, key = { it.id }) { tab ->
-                    val selected = tab.id == activeTabId
-                    Surface(onClick = { onSelectTab(tab.id) }, color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .65f), shape = RoundedCornerShape(14.dp), modifier = Modifier.width(128.dp)) {
-                        Row(Modifier.padding(start = 11.dp, end = 9.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(tab.title.ifBlank { "Nueva pestaña" }, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                            Icon(Icons.Outlined.Close, "Cerrar pestaña", modifier = Modifier.size(15.dp).clickable { onCloseTab(tab.id) }, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+private fun GroupTabStrip(
+    tabs: List<BrowserTab>,
+    activeTabId: Long,
+    onSelectTab: (Long) -> Unit,
+    onNewTab: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            tabs.forEach { tab ->
+                val selected = tab.id == activeTabId
+                Surface(
+                    onClick = { onSelectTab(tab.id) },
+                    shape = CircleShape,
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    border = if (selected) androidx.compose.foundation.BorderStroke(
+                        2.dp,
+                        MaterialTheme.colorScheme.primary
+                    ) else null,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        BrowserTabFavicon(tab, if (selected) 34.dp else 32.dp)
                     }
+                }
+            }
+            Surface(
+                onClick = onNewTab,
+                shape = CircleShape,
+                color = Color.Transparent,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Add, "Nueva pestaña en el grupo", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -309,6 +479,398 @@ private fun ControlButton(icon: androidx.compose.ui.graphics.vector.ImageVector,
         }
         if (badge) Surface(color = MaterialTheme.colorScheme.primary, shape = CircleShape, modifier = Modifier.align(Alignment.TopEnd).size(7.dp)) {}
     }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun TabOverviewSheet(
+    tabs: List<BrowserTab>,
+    groups: List<BrowserTabGroup>,
+    activeTabId: Long,
+    search: String,
+    onSearchChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onSelectTab: (Long) -> Unit,
+    onCloseTab: (Long) -> Unit,
+    onNewTab: () -> Unit,
+    onCreateGroup: () -> Unit
+) {
+    var expandedGroupId by remember { mutableStateOf<Long?>(null) }
+    val expandedGroup = groups.firstOrNull { it.id == expandedGroupId }
+    val expandedTabs = if (expandedGroup != null) tabs.filter { it.groupId == expandedGroup.id } else emptyList()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxHeight(.96f)
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = onSearchChange,
+                    placeholder = { Text("Realiza búsquedas en las pestañas") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(7.dp))
+                IconButton(onClick = onCreateGroup) {
+                    Icon(Icons.Outlined.Layers, "Crear grupo")
+                }
+                IconButton(onClick = onNewTab) {
+                    Icon(Icons.Outlined.Add, "Nueva pestaña")
+                }
+            }
+
+            val query = search.trim().lowercase()
+            val matchingTabs = if (query.isEmpty()) tabs else tabs.filter {
+                it.title.lowercase().contains(query) || it.url.lowercase().contains(query)
+            }
+
+            if (matchingTabs.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text("No hay pestañas que coincidan", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else if (expandedGroup != null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { expandedGroupId = null }) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Cerrar grupo")
+                    }
+                    Text(expandedGroup.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    IconButton(onClick = onNewTab) {
+                        Icon(Icons.Outlined.Add, "Nueva pestaña")
+                    }
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(expandedTabs, key = { it.id }) { tab ->
+                        TabOverviewCard(tab, tab.id == activeTabId, onSelectTab, onCloseTab)
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (query.isNotEmpty()) {
+                        items(matchingTabs, key = { it.id }) { tab ->
+                            TabOverviewCard(tab, tab.id == activeTabId, onSelectTab, onCloseTab)
+                        }
+                    } else {
+                        val ungrouped = matchingTabs.filter { tab -> tab.groupId == null }
+                        if (ungrouped.isNotEmpty()) {
+                            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
+                                TabGroupHeader(
+                                    title = "Pestañas abiertas",
+                                    count = ungrouped.size,
+                                    onAdd = onNewTab
+                                )
+                            }
+                            items(ungrouped, key = { it.id }) { tab ->
+                                TabOverviewCard(tab, tab.id == activeTabId, onSelectTab, onCloseTab)
+                            }
+                        }
+                        groups.forEach { group ->
+                            val groupedTabs = matchingTabs.filter { it.groupId == group.id }
+                            if (groupedTabs.isNotEmpty()) {
+                                item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
+                                    TabGroupCard(
+                                        group = group,
+                                        tabs = groupedTabs,
+                                        activeTabId = activeTabId,
+                                        onOpenGroup = { expandedGroupId = group.id },
+                                        onSelectTab = onSelectTab,
+                                        onCloseTab = onCloseTab
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = onNewTab,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = CircleShape,
+                    modifier = Modifier.size(54.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Add, "Nueva pestaña", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onCreateGroup) {
+                    Icon(Icons.Outlined.Layers, "Crear grupo")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabGroupCard(
+    group: BrowserTabGroup,
+    tabs: List<BrowserTab>,
+    activeTabId: Long,
+    onOpenGroup: () -> Unit,
+    onSelectTab: (Long) -> Unit,
+    onCloseTab: (Long) -> Unit
+) {
+    Surface(
+        onClick = onOpenGroup,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .32f),
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth().height(224.dp)
+    ) {
+        Column(Modifier.fillMaxSize().padding(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.Layers, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(group.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${tabs.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
+            Row(
+                Modifier.weight(1f).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Column(Modifier.weight(1f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    tabs.take(2).forEach { tab ->
+                        TabGroupMiniCard(tab, tab.id == activeTabId, onSelectTab, onCloseTab, Modifier.weight(1f))
+                    }
+                }
+                Column(Modifier.weight(1f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    tabs.drop(2).take(2).forEach { tab ->
+                        TabGroupMiniCard(tab, tab.id == activeTabId, onSelectTab, onCloseTab, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabGroupMiniCard(
+    tab: BrowserTab,
+    selected: Boolean,
+    onSelectTab: (Long) -> Unit,
+    onCloseTab: (Long) -> Unit,
+    modifier: Modifier
+) {
+    Surface(
+        onClick = { onSelectTab(tab.id) },
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().height(28.dp).padding(start = 7.dp, end = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BrowserTabFavicon(tab, 22.dp)
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    tab.title.ifBlank { "Nueva pestaña" },
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = { onCloseTab(tab.id) }, modifier = Modifier.size(24.dp)) {
+                    Icon(Icons.Outlined.Close, "Cerrar pestaña", modifier = Modifier.size(12.dp))
+                }
+            }
+            Box(
+                Modifier.weight(1f).fillMaxWidth().padding(3.dp).clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                if (tab.previewUrl != null) {
+                    AsyncImage(
+                        model = tab.previewUrl,
+                        contentDescription = "Vista previa de ${tab.title}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
+                        Text(
+                            tab.url.removePrefix("https://").removePrefix("http://").ifBlank { "Página de inicio" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(5.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowserTabFavicon(tab: BrowserTab, size: androidx.compose.ui.unit.Dp = 30.dp) {
+    val host = remember(tab.url) { runCatching { Uri.parse(tab.url).host }.getOrNull().orEmpty() }
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.size(size)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            val model = tab.faviconUrl
+                ?: host.takeIf { it.isNotBlank() }?.let { "https://www.google.com/s2/favicons?domain=$it&sz=64" }
+            if (model != null) {
+                AsyncImage(
+                    model = model,
+                    contentDescription = tab.title,
+                    modifier = Modifier.size((size.value * .68f).dp).clip(CircleShape),
+                    contentScale = ContentScale.Fit
+                )
+            } else {
+                Text(
+                    tab.title.firstOrNull()?.uppercase() ?: "W",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabGroupHeader(title: String, count: Int, onAdd: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Outlined.Layers, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(7.dp))
+        Text("$title · $count pestañas", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        if (onAdd != null) {
+            IconButton(onClick = onAdd, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Outlined.Add, "Nueva pestaña", modifier = Modifier.size(19.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabOverviewCard(
+    tab: BrowserTab,
+    selected: Boolean,
+    onSelectTab: (Long) -> Unit,
+    onCloseTab: (Long) -> Unit
+) {
+    val accent = when (tab.id.mod(4)) {
+        0 -> Color(0xFFE87979)
+        1 -> Color(0xFF4CA5A1)
+        2 -> Color(0xFFB58AD6)
+        else -> Color(0xFFD7A76B)
+    }
+    Surface(
+        onClick = { onSelectTab(tab.id) },
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth().aspectRatio(.78f)
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 13.dp, end = 7.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BrowserTabFavicon(tab, 26.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    tab.title.ifBlank { "Nueva pestaña" },
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = { onCloseTab(tab.id) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Outlined.Close, "Cerrar pestaña", modifier = Modifier.size(16.dp))
+                }
+            }
+            Box(
+                Modifier.fillMaxSize().padding(7.dp).clip(RoundedCornerShape(18.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(accent.copy(alpha = .75f), accent.copy(alpha = .16f), Color.Black.copy(alpha = .16f))
+                        )
+                    )
+            ) {
+                if (tab.previewUrl != null) {
+                    AsyncImage(
+                        model = tab.previewUrl,
+                        contentDescription = "Vista previa de ${tab.title}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Column(
+                    Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                        .background(Color.Black.copy(alpha = .28f)).padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        tab.url.removePrefix("https://").removePrefix("http://").ifBlank { "Página de inicio" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun CreateTabGroupDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nuevo grupo") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                label = { Text("Nombre del grupo") }
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name) }) { Text("Crear") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
 }
 
 @Composable

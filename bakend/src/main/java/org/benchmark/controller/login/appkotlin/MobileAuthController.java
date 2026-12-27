@@ -9,9 +9,11 @@ import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import org.benchmark.auth.AuthService;
+import org.benchmark.auth.UserAccount;
 import org.benchmark.controller.login.AuthControllerSupport;
 import org.benchmark.controller.login.AuthRequests.LoginRequest;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Path("/api/mobile/auth")
@@ -60,6 +62,24 @@ public class MobileAuthController {
     @Path("/resend-verification")
     @Blocking
     public Response resendVerification(Map<String, String> request) {
-        return support.resendVerification(request);
+        String email = request == null ? null : request.get("email");
+        try {
+            String code = auth.createEmailVerificationCode(email);
+            UserAccount user = auth.userByEmail(email);
+            boolean emailSent = support.sendVerificationCode(user.email, user.username, code);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("success", emailSent);
+            body.put("emailSent", emailSent);
+            body.put("message", emailSent
+                    ? "Código de verificación enviado"
+                    : "No se pudo enviar el código de verificación");
+            if (!emailSent && support.exposeDevelopmentTokens()) {
+                body.put("devCode", code);
+            }
+            return Response.status(emailSent || support.exposeDevelopmentTokens() ? 200 : 500)
+                    .entity(body).build();
+        } catch (AuthService.AuthException e) {
+            return support.error(e.status(), e.getMessage());
+        }
     }
 }

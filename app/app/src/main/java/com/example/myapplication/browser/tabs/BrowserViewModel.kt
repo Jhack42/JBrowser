@@ -3,11 +3,18 @@ package com.example.myapplication.browser.tabs
 import android.app.Application
 import android.os.Bundle
 import android.webkit.WebView
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.Window
 import androidx.lifecycle.AndroidViewModel
 import com.example.myapplication.browser.data.BrowserRepository
 import com.example.myapplication.browser.navigation.resolveAddress
 import com.example.myapplication.browser.model.BrowserBookmark
 import com.example.myapplication.browser.model.BrowserTab
+import com.example.myapplication.browser.model.BrowserTabGroup
 import com.example.myapplication.browser.model.BrowserUiState
 import com.example.myapplication.browser.model.DownloadEntry
 import com.example.myapplication.browser.model.HistoryEntry
@@ -32,10 +39,57 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun newTab() {
         val id = System.nanoTime()
-        _uiState.update { it.copy(tabs = it.tabs + BrowserTab(id), activeTabId = id) }
+        val activeGroupId = _uiState.value.activeTab.groupId
+        _uiState.update {
+            it.copy(
+                tabs = it.tabs + BrowserTab(id, groupId = activeGroupId),
+                activeTabId = id
+            )
+        }
+    }
+
+    fun openLink(url: String, inNewGroup: Boolean = false, incognito: Boolean = false) {
+        val id = System.nanoTime()
+        val groupId = if (inNewGroup) {
+            var targetGroupId = _uiState.value.activeTab.groupId
+            if (targetGroupId == null) {
+                targetGroupId = System.nanoTime()
+                val newGroup = BrowserTabGroup(targetGroupId, "Nuevo grupo")
+                _uiState.update { it.copy(tabGroups = it.tabGroups + newGroup) }
+            }
+            targetGroupId
+        } else null
+        _uiState.update {
+            it.copy(
+                tabs = it.tabs + BrowserTab(id, url = url, title = "Cargando…", isLoading = true, isIncognito = incognito, groupId = groupId),
+                activeTabId = id
+            )
+        }
     }
 
     fun selectTab(id: Long) = _uiState.update { state -> if (state.tabs.any { it.id == id }) state.copy(activeTabId = id) else state }
+
+    fun createTabGroup(title: String) {
+        val name = title.trim().ifBlank { "Nuevo grupo" }
+        val groupId = System.nanoTime()
+        _uiState.update { state ->
+            val activeId = state.activeTabId
+            state.copy(
+                tabGroups = state.tabGroups + BrowserTabGroup(groupId, name),
+                tabs = state.tabs.map { tab ->
+                    if (tab.id == activeId) tab.copy(groupId = groupId) else tab
+                }
+            )
+        }
+    }
+
+    fun moveTabToGroup(tabId: Long, groupId: Long?) {
+        _uiState.update { state ->
+            state.copy(tabs = state.tabs.map { tab ->
+                if (tab.id == tabId) tab.copy(groupId = groupId) else tab
+            })
+        }
+    }
 
     fun closeTab(id: Long) {
         _uiState.update { state ->
@@ -75,16 +129,75 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             state.copy(tabs = state.tabs.map { tab ->
                 if (tab.id != tabId) tab else {
                     val updatedUrl = url?.takeIf(String::isNotBlank) ?: tab.url
-                    val next = tab.copy(url = updatedUrl, title = title?.takeIf(String::isNotBlank) ?: tab.title, progress = progress, isLoading = loading, canGoBack = canGoBack, canGoForward = canGoForward, faviconUrl = updatedUrl.takeIf { it.startsWith("http") }?.let { faviconFor(it) })
+                    val favicon = tab.faviconUrl
+                        ?: updatedUrl.takeIf { it.startsWith("http") }?.let { faviconFor(it) }
+                    val next = tab.copy(url = updatedUrl, title = title?.takeIf(String::isNotBlank) ?: tab.title, progress = progress, isLoading = loading, canGoBack = canGoBack, canGoForward = canGoForward, faviconUrl = favicon)
                     if (tab.isLoading && !loading && updatedUrl.isNotBlank()) finished = next
                     next
                 }
             })
         }
         finished?.let {
-            repository.addHistory(HistoryEntry(System.currentTimeMillis(), it.url, it.title, System.currentTimeMillis()))
+            if (!it.isIncognito) repository.addHistory(HistoryEntry(System.currentTimeMillis(), it.url, it.title, System.currentTimeMillis(), it.faviconUrl))
             _history.value = repository.history()
             if (_uiState.value.activeTabId == tabId) refreshBookmarkState()
+        }
+    }
+
+    fun updateFavicon(tabId: Long, url: String?, bitmap: Bitmap?) {
+        val pageUrl = url?.takeIf(String::isNotBlank) ?: return
+        val icon = bitmap ?: return
+        val faviconUrl = repository.cacheFavicon(pageUrl, icon) ?: return
+        val isIncognito = _uiState.value.tabs.firstOrNull { it.id == tabId }?.isIncognito == true
+        _uiState.update { state ->
+            state.copy(tabs = state.tabs.map { tab ->
+                if (tab.id == tabId) tab.copy(faviconUrl = faviconUrl) else tab
+            })
+        }
+        if (!isIncognito) {
+            repository.updateHistoryFavicon(pageUrl, faviconUrl)
+            _history.value = repository.history()
+        }
+    }
+
+    fun captureTabPreview(tabId: Long, webView: WebView, window: Window) {
+        if (webView.width <= 0 || webView.height <= 0) return
+        val preview = Bitmap.createBitmap(webView.width, webView.height, Bitmap.Config.ARGB_8888)
+        val savePreview = {
+            val previewUrl = repository.cacheTabPreview(tabId, preview)
+            preview.recycle()
+            previewUrl?.let { url ->
+                _uiState.update { state ->
+                    state.copy(tabs = state.tabs.map { tab ->
+                        if (tab.id == tabId) tab.copy(previewUrl = url) else tab
+                    })
+                }
+            }
+        }
+
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val location = IntArray(2)
+            webView.getLocationInWindow(location)
+            val source = Rect(
+                location[0],
+                location[1],
+                location[0] + webView.width,
+                location[1] + webView.height
+            )
+            PixelCopy.request(
+                window,
+                source,
+                preview,
+                { result ->
+                    if (result == PixelCopy.SUCCESS) savePreview()
+                    else preview.recycle()
+                },
+                Handler(Looper.getMainLooper())
+            )
+        } else {
+            val canvas = android.graphics.Canvas(preview)
+            webView.draw(canvas)
+            savePreview()
         }
     }
 
@@ -102,8 +215,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _bookmarks.value = repository.bookmarks()
     }
 
+    fun addBookmarkLink(url: String, title: String) {
+        repository.toggleBookmark(BrowserBookmark(url, title.ifBlank { url }))
+        _bookmarks.value = repository.bookmarks()
+    }
+
     fun removeBookmark(url: String) { repository.removeBookmark(url); _bookmarks.value = repository.bookmarks(); refreshBookmarkState() }
     fun clearHistory() { repository.clearHistory(); _history.value = emptyList() }
+    fun removeHistoryEntry(id: Long) {
+        repository.removeHistoryEntry(id)
+        _history.value = repository.history()
+    }
     fun refreshBookmarkState() { _isBookmarked.value = _uiState.value.activeTab.url.let(repository::isBookmarked) }
 
     private fun faviconFor(url: String): String? = runCatching { "https://www.google.com/s2/favicons?domain=${android.net.Uri.parse(url).host}&sz=64" }.getOrNull()

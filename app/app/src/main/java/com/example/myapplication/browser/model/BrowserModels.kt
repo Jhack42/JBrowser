@@ -8,7 +8,15 @@ data class BrowserTab(
     val progress: Int = 0,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
-    val faviconUrl: String? = null
+    val faviconUrl: String? = null,
+    val previewUrl: String? = null,
+    val isIncognito: Boolean = false,
+    val groupId: Long? = null
+)
+
+data class BrowserTabGroup(
+    val id: Long,
+    val title: String
 )
 
 data class BrowserBookmark(val url: String, val title: String)
@@ -17,7 +25,8 @@ data class HistoryEntry(
     val id: Long,
     val url: String,
     val title: String,
-    val visitedAt: Long
+    val visitedAt: Long,
+    val faviconUrl: String? = null
 )
 
 data class DownloadEntry(
@@ -35,6 +44,7 @@ data class DownloadEntry(
 data class BrowserUiState(
     val tabs: List<BrowserTab> = listOf(BrowserTab(id = 1L)),
     val activeTabId: Long = 1L,
+    val tabGroups: List<BrowserTabGroup> = emptyList(),
     val themeMode: String = "system",
     val dynamicColor: Boolean = true,
     val javaScriptEnabled: Boolean = true

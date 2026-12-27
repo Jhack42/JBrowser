@@ -1,0 +1,205 @@
+package com.example.myapplication.auth
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+data class AuthUser(val email: String, val username: String)
+
+data class AuthResponse(
+    val message: String,
+    val emailSent: Boolean = true,
+    val devToken: String? = null,
+    val devCode: String? = null,
+)
+
+class AuthRepository(context: Context) {
+    private val preferences: SharedPreferences =
+        context.getSharedPreferences("jbrowser_auth", Context.MODE_PRIVATE)
+    private val keyAlias = "jbrowser_session_key"
+
+    suspend fun login(email: String, password: String): Pair<String, AuthUser> = withContext(Dispatchers.IO) {
+        val response = post(
+            "/login",
+            JSONObject().put("email", email.trim()).put("password", password),
+        )
+        val token = response.optString("token")
+        if (token.isBlank()) throw IOException("El servidor no devolvió un token de sesión")
+        val user = response.optJSONObject("user")
+        token to AuthUser(
+            email = user?.optString("correo").orEmpty().ifBlank { email.trim() },
+            username = user?.optString("nombreUsuario").orEmpty(),
+        )
+    }
+
+    suspend fun register(username: String, email: String, password: String): AuthResponse =
+        withContext(Dispatchers.IO) {
+            val response = post(
+                "/register",
+                JSONObject()
+                    .put("username", username.trim())
+                    .put("email", email.trim())
+                    .put("password", password)
+                    .put("terms", true),
+            )
+            AuthResponse(
+                message = response.optString("message", "Registro creado"),
+                emailSent = response.optBoolean("emailSent", true),
+                devCode = response.optString("devCode").takeIf(String::isNotBlank),
+            )
+        }
+
+    suspend fun verifyEmail(email: String, code: String): String = withContext(Dispatchers.IO) {
+        post("/verify-email", JSONObject().put("email", email.trim()).put("code", code.trim()))
+            .optString("message", "Correo verificado")
+    }
+
+    suspend fun resendVerification(email: String): AuthResponse = withContext(Dispatchers.IO) {
+        val response = post("/resend-verification", JSONObject().put("email", email.trim()))
+        AuthResponse(
+            message = response.optString("message", "Código enviado"),
+            emailSent = response.optBoolean("emailSent", true),
+            devCode = response.optString("devCode").takeIf(String::isNotBlank),
+        )
+    }
+
+    suspend fun requestPasswordReset(email: String): AuthResponse = withContext(Dispatchers.IO) {
+        val response = post("/forgot-password", JSONObject().put("email", email.trim()))
+        AuthResponse(
+            message = response.optString("message", "Solicitud enviada"),
+            devToken = response.optString("devToken").takeIf(String::isNotBlank),
+        )
+    }
+
+    suspend fun resetPassword(token: String, password: String, confirmPassword: String): String =
+        withContext(Dispatchers.IO) {
+            post(
+                "/reset-password",
+                JSONObject()
+                    .put("token", token.trim())
+                    .put("password", password)
+                    .put("confirmPassword", confirmPassword),
+            ).optString("message", "Contraseña actualizada")
+        }
+
+    suspend fun restoreSession(token: String): AuthUser? = withContext(Dispatchers.IO) {
+        val response = request("GET", "/check", token = token)
+        if (!response.optBoolean("authenticated")) return@withContext null
+        val user = response.optJSONObject("user")
+        AuthUser(
+            email = user?.optString("correo").orEmpty(),
+            username = user?.optString("nombreUsuario").orEmpty(),
+        )
+    }
+
+    suspend fun logout(token: String) = withContext(Dispatchers.IO) {
+        post("/logout", JSONObject(), token)
+    }
+
+    suspend fun storeToken(token: String) = withContext(Dispatchers.IO) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, sessionKey())
+        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        val stored = cipher.iv + encrypted
+        preferences.edit().putString(TOKEN_KEY, Base64.encodeToString(stored, Base64.NO_WRAP)).apply()
+    }
+
+    suspend fun readToken(): String? = withContext(Dispatchers.IO) {
+        val storedValue = preferences.getString(TOKEN_KEY, null) ?: return@withContext null
+        try {
+            val stored = Base64.decode(storedValue, Base64.NO_WRAP)
+            if (stored.size <= IV_LENGTH) throw IOException("La sesión guardada está dañada")
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                sessionKey(),
+                GCMParameterSpec(TAG_LENGTH_BITS, stored.copyOfRange(0, IV_LENGTH)),
+            )
+            cipher.doFinal(stored.copyOfRange(IV_LENGTH, stored.size)).toString(Charsets.UTF_8)
+        } catch (exception: Exception) {
+            clearToken()
+            throw IOException("No se pudo recuperar la sesión guardada. Inicia sesión de nuevo.", exception)
+        }
+    }
+
+    fun clearToken() {
+        preferences.edit().remove(TOKEN_KEY).apply()
+    }
+
+    private fun sessionKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existingKey = keyStore.getKey(keyAlias, null) as? SecretKey
+        if (existingKey != null) return existingKey
+
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                keyAlias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+
+    private fun post(path: String, body: JSONObject, token: String? = null): JSONObject =
+        request("POST", path, token, body)
+
+    private fun request(
+        method: String,
+        path: String,
+        token: String? = null,
+        body: JSONObject? = null,
+    ): JSONObject {
+        val connection = URL("$BASE_URL$AUTH_PATH$path").openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = method
+            connection.connectTimeout = CONNECT_TIMEOUT_MS
+            connection.readTimeout = READ_TIMEOUT_MS
+            connection.setRequestProperty("Accept", "application/json")
+            token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            }
+
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val response = if (responseText.isBlank()) JSONObject() else JSONObject(responseText)
+            if (status !in 200..299) {
+                throw IOException(response.optString("message").ifBlank { "Error del servidor ($status)" })
+            }
+            return response
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private companion object {
+        const val BASE_URL = "https://jbrowser.jakdev.com"
+        const val AUTH_PATH = "/api/mobile/auth"
+        const val TOKEN_KEY = "session_token"
+        const val IV_LENGTH = 12
+        const val TAG_LENGTH_BITS = 128
+        const val CONNECT_TIMEOUT_MS = 15_000
+        const val READ_TIMEOUT_MS = 15_000
+    }
+}

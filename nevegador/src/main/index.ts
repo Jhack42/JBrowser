@@ -95,8 +95,11 @@ interface TabRecord {
   historyVisitUrl?: string
   lastTimelineNavigationUrl?: string
   restoringTimelineNavigation?: boolean
-  automaticTimelineNavigation?: boolean
+  timelineNavigationSource?: 'manual' | 'automatic'
+  timelineNavigationSourceTimer?: NodeJS.Timeout
   restoringTimelineUrl?: string
+  reloadingTimelineNavigation?: boolean
+  manualReloadPending?: boolean
 }
 
 interface WindowSession {
@@ -944,7 +947,11 @@ function attachBrowserShortcuts(contents: WebContents, getSession: () => WindowS
       if (activeTab?.view) toggleDevTools(activeTab.view.webContents)
     } else if (reloadActiveTab) {
       event.preventDefault()
-      owner.tabs.get(owner.activeTabId)?.view?.webContents.reload()
+      const activeTab = owner.tabs.get(owner.activeTabId)
+      if (activeTab) {
+        markManualPageReload(activeTab)
+        activeTab.view?.webContents.reload()
+      }
     }
   })
 }
@@ -2088,7 +2095,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
   const getOwner = (): WindowSession => viewOwners.get(contents.id) ?? session
   attachPlayerFullscreen(contents, getOwner, tab.state.id)
   contents.on('did-redirect-navigation', () => {
-    if (!tab.restoringTimelineNavigation) tab.automaticTimelineNavigation = true
+    if (!tab.restoringTimelineNavigation) markAutomaticTimelineNavigation(tab)
   })
   contents.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
     const owner = getOwner()
@@ -2123,6 +2130,20 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
   }
   attachBrowserShortcuts(contents, getOwner)
   const isCurrentView = (): boolean => tab.view === view
+  const onBeforeInputEvent = (
+    _event: Electron.Event,
+    input: Electron.Input
+  ): void => {
+    const isPointerGesture = input.type === 'mouseDown'
+    const isKeyboardGesture =
+      input.type === 'keyDown' &&
+      (input.key === 'Enter' ||
+        input.key === ' ' ||
+        input.key === 'Backspace' ||
+        input.key === 'ArrowLeft' ||
+        input.key === 'ArrowRight')
+    if (isPointerGesture || isKeyboardGesture) markManualTimelineNavigation(tab)
+  }
   const syncAudioState = (audible = contents.isCurrentlyAudible()): void => {
     if (!isCurrentView() || contents.isDestroyed()) return
     const audioMuted = contents.isAudioMuted()
@@ -2139,10 +2160,12 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     contents.removeListener('audio-state-changed', onAudioStateChanged)
     contents.removeListener('media-started-playing', onMediaStateChanged)
     contents.removeListener('media-paused', onMediaStateChanged)
+    contents.removeListener('before-input-event', onBeforeInputEvent)
   }
   contents.on('audio-state-changed', onAudioStateChanged)
   contents.on('media-started-playing', onMediaStateChanged)
   contents.on('media-paused', onMediaStateChanged)
+  contents.on('before-input-event', onBeforeInputEvent)
   syncAudioState()
   contents.once('destroyed', () => {
     removeAudioListeners()
@@ -2157,13 +2180,14 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     }
   })
   contents.on('did-start-navigation', (_event, navigationUrl, isInPlace, isMainFrame) => {
-    if (!isCurrentView() || !isMainFrame) return
+    if (!isMainFrame) return
     navigationVersion += 1
     cancelFaviconFallback()
     if (!isInPlace) {
       tab.historyVisitId = undefined
       tab.historyEntryIndex = undefined
       tab.historyVisitUrl = undefined
+      tab.reloadingTimelineNavigation = false
     }
     if (isInPlace || sameNavigationUrl(tab.state.url, navigationUrl)) return
     tab.lastTimelineNavigationUrl = undefined
@@ -2180,12 +2204,22 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     if (isCurrentView()) updateTab(getOwner(), tab, { loading: true })
   })
   contents.on('did-stop-loading', () => {
-    if (!isCurrentView()) return
-    updateTab(getOwner(), tab, {
-      loading: false,
-      canGoBack: contents.navigationHistory.canGoBack(),
-      canGoForward: contents.navigationHistory.canGoForward()
-    })
+    const owner = getOwner()
+    if (tab.reloadingTimelineNavigation) {
+      tab.reloadingTimelineNavigation = false
+      tab.manualReloadPending = false
+      recordHistoryActivity(owner, 'page_reloaded', tab, {
+        url: contents.getURL(),
+        title: contents.getTitle() || tab.state.title
+      })
+    }
+    if (isCurrentView()) {
+      updateTab(owner, tab, {
+        loading: false,
+        canGoBack: contents.navigationHistory.canGoBack(),
+        canGoForward: contents.navigationHistory.canGoForward()
+      })
+    }
     const pageUrl = contents.getURL()
     if (tab.state.faviconCandidates?.length || !isHttpUrl(pageUrl)) return
     const expectedNavigation = navigationVersion
@@ -2216,25 +2250,35 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
   })
   contents.on('did-navigate', (_event, url) => {
     if (tab.restoringTimelineNavigation || tab.restoringTimelineUrl !== undefined) return
-    if (isCurrentView()) {
-      const owner = getOwner()
-      updateTab(owner, tab, {
-        url: isHomeUrl(url) ? HOME_URL : url,
-        title: contents.getTitle() || tab.state.title,
-        canGoBack: contents.navigationHistory.canGoBack(),
-        canGoForward: contents.navigationHistory.canGoForward()
-      })
-      const navigationSource = tab.automaticTimelineNavigation ? 'automatic' : 'manual'
-      tab.automaticTimelineNavigation = false
-      recordHistoryVisit(tab, url, navigationSource)
-      if (owner.activeTabId === tab.state.id) broadcastHomeTabPlaybackActivity(owner, url)
-    }
+    const owner = getOwner()
+    const previousUrl = tab.state.url
+    const changedUrl = !sameNavigationUrl(previousUrl, url)
+    updateTab(owner, tab, {
+      url: isHomeUrl(url) ? HOME_URL : url,
+      title: contents.getTitle() || tab.state.title,
+      canGoBack: contents.navigationHistory.canGoBack(),
+      canGoForward: contents.navigationHistory.canGoForward()
+    })
+    const navigationSource = tab.timelineNavigationSource ?? 'manual'
+    clearTimelineNavigationSource(tab)
+    if (changedUrl) recordHistoryVisit(tab, url, navigationSource)
+    if (owner.activeTabId === tab.state.id) broadcastHomeTabPlaybackActivity(owner, url)
   })
   contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
     if (tab.restoringTimelineNavigation || tab.restoringTimelineUrl !== undefined) return
-    if (isCurrentView() && isMainFrame) {
+    if (isMainFrame) {
       const entryIndex = contents.navigationHistory.getActiveIndex()
-      if (tab.historyVisitId && tab.historyEntryIndex === entryIndex && isHttpUrl(url)) {
+      const previousUrl = tab.state.url
+      const changedUrl =
+        isHttpUrl(url) &&
+        !isHomeUrl(url) &&
+        !isHistoryUrl(url) &&
+        !sameNavigationUrl(previousUrl, url)
+      if (
+        tab.historyVisitId &&
+        tab.historyEntryIndex === entryIndex &&
+        isHttpUrl(url)
+      ) {
         getBrowserHistoryStore().updateVisitUrl(
           tab.historyVisitId,
           url,
@@ -2249,11 +2293,16 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
         canGoBack: contents.navigationHistory.canGoBack(),
         canGoForward: contents.navigationHistory.canGoForward()
       })
-      recordHistoryActivity(owner, 'navigation', tab, {
-        url,
-        title: contents.getTitle() || tab.state.title,
-        navigationSource: 'automatic'
-      })
+      if (changedUrl) {
+        tab.lastTimelineNavigationUrl = undefined
+        const navigationSource = tab.timelineNavigationSource ?? 'automatic'
+        clearTimelineNavigationSource(tab)
+        recordHistoryActivity(owner, 'navigation', tab, {
+          url,
+          title: contents.getTitle() || tab.state.title,
+          navigationSource
+        })
+      }
     }
   })
   contents.on('did-finish-load', () => {
@@ -2424,6 +2473,37 @@ function normalizeNavigationUrl(value: string): string | undefined {
     return undefined
   }
   return undefined
+}
+
+function clearTimelineNavigationSource(tab: TabRecord): void {
+  if (tab.timelineNavigationSourceTimer) {
+    clearTimeout(tab.timelineNavigationSourceTimer)
+    tab.timelineNavigationSourceTimer = undefined
+  }
+  tab.timelineNavigationSource = undefined
+}
+
+function markManualTimelineNavigation(tab: TabRecord, timeoutMs = 1500): void {
+  if (tab.timelineNavigationSourceTimer) clearTimeout(tab.timelineNavigationSourceTimer)
+  tab.timelineNavigationSource = 'manual'
+  tab.timelineNavigationSourceTimer = setTimeout(() => {
+    if (tab.timelineNavigationSource === 'manual') {
+      tab.timelineNavigationSource = undefined
+      tab.timelineNavigationSourceTimer = undefined
+    }
+  }, timeoutMs)
+}
+
+function markAutomaticTimelineNavigation(tab: TabRecord): void {
+  if (tab.timelineNavigationSourceTimer) clearTimeout(tab.timelineNavigationSourceTimer)
+  tab.timelineNavigationSourceTimer = undefined
+  tab.timelineNavigationSource = 'automatic'
+}
+
+function markManualPageReload(tab: TabRecord): void {
+  markManualTimelineNavigation(tab)
+  tab.manualReloadPending = true
+  tab.reloadingTimelineNavigation = true
 }
 
 function deduplicateTimelineNavigationEvents(events: RemoteHistoryEvent[]): RemoteHistoryEvent[] {
@@ -2655,6 +2735,7 @@ async function navigate(session: WindowSession, tabId: string, input: string): P
   if (!tab) throw new Error('La pestaña ya no existe.')
 
   const url = resolveAddress(input, session)
+  markManualTimelineNavigation(tab)
   if (tab.view?.webContents.isDestroyed()) tab.view = undefined
   const view = tab.view ?? createView(session, tab)
   if (session.playerFullscreenTabId === tabId) leavePlayerFullscreen(session)
@@ -2748,7 +2829,7 @@ function createWindow(
     const activeUrl = isHomeUrl(activeTab.state.url) ? HOME_URL : activeTab.state.url
     activeTab.restoringTimelineNavigation = true
     activeTab.restoringTimelineUrl = activeUrl
-    activeTab.automaticTimelineNavigation = false
+    clearTimelineNavigationSource(activeTab)
     void activeView.webContents.loadURL(activeUrl).catch((error: unknown) => {
       console.error('No se pudo restaurar la pestaña activa:', error)
       updateTab(session, activeTab, { loading: false })
@@ -3665,6 +3746,7 @@ ipcMain.handle(
             !tab.view.webContents.isDestroyed() &&
             isHttpUrl(tab.view.webContents.getURL())
           ) {
+            markManualPageReload(tab)
             tab.view.webContents.reload()
             reloadedTabCount += 1
           }
@@ -4113,9 +4195,18 @@ ipcMain.handle(
     if (!tab?.view) return
     const contents = tab.view.webContents
     const history = contents.navigationHistory
-    if (action === 'back' && history.canGoBack()) history.goBack()
-    if (action === 'forward' && history.canGoForward()) history.goForward()
-    if (action === 'reload') contents.reload()
+    if (action === 'back' && history.canGoBack()) {
+      markManualTimelineNavigation(tab)
+      history.goBack()
+    }
+    if (action === 'forward' && history.canGoForward()) {
+      markManualTimelineNavigation(tab)
+      history.goForward()
+    }
+    if (action === 'reload') {
+      markManualPageReload(tab)
+      contents.reload()
+    }
     if (action === 'stop') contents.stop()
   }
 )
@@ -4430,6 +4521,7 @@ app.whenReady().then(async () => {
             !tab.view.webContents.isDestroyed() &&
             isHttpUrl(tab.view.webContents.getURL())
           ) {
+            markManualPageReload(tab)
             tab.view.webContents.reload()
           }
         }

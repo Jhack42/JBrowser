@@ -127,7 +127,7 @@ fun HomeScreen(
                         }
                     }
                 } else {
-                    history.take(3).forEach { SavedSite(it.title.ifBlank { it.url }, it.url, { onOpenUrl(it.url) }) }
+                    history.take(3).forEach { SavedSite(it.title.ifBlank { it.url }, it.url, { onOpenUrl(it.url) }, it.faviconUrl) }
                 }
             }
         }
@@ -158,10 +158,10 @@ private fun ShortcutCard(name: String, url: String, icon: androidx.compose.ui.gr
 }
 
 @Composable
-private fun SavedSite(title: String, url: String, onClick: () -> Unit) {
+private fun SavedSite(title: String, url: String, onClick: () -> Unit, faviconUrl: String? = null) {
     Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SiteFavicon(url)
+            SiteFavicon(url, faviconUrl = faviconUrl)
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(UriLabel(url), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

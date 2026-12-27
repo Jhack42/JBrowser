@@ -163,7 +163,10 @@ Controllers are separated by client and operation, following the Spring project:
 src/main/java/org/benchmark/controller/login/
 ├── appkotlin/
 │   ├── MobileAuthController.java       # Mobile email/password, check, logout
-│   └── MobileOAuth2Controller.java     # Google sign-in for mobile
+│   ├── MobileOAuth2Controller.java     # Google sign-in for mobile
+│   ├── RegisterController.java         # Mobile registration and email verification
+│   ├── PasswordResetController.java    # Mobile password recovery
+│   └── SetPasswordController.java      # Set password on a mobile OAuth account
 ├── electron/
 │   ├── AuthController.java            # Electron login, check, logout
 │   ├── GoogleOAuth2Controller.java    # Google OAuth with PKCE code exchange
@@ -187,10 +190,16 @@ The migrated endpoints are:
 - `POST /api/auth/login`, `GET /api/auth/check`, `POST /api/auth/logout`
 - `POST /api/mobile/auth/login`, `GET /api/mobile/auth/check`, `POST /api/mobile/auth/logout`
 - `POST /api/auth/register`, `GET /api/auth/verify-email`,
-  `POST /api/auth/resend-verification`, and
-  `POST /api/mobile/auth/resend-verification`
+  `POST /api/auth/resend-verification`
+- Mobile registration and email verification at
+  `POST /api/mobile/auth/register`, `GET|POST /api/mobile/auth/verify-email`,
+  and `POST /api/mobile/auth/resend-verification`
 - `POST /api/auth/forgot-password`, `GET /api/auth/validate-reset-token`,
   `POST /api/auth/reset-password`, and authenticated `POST /api/auth/set-password`
+- Mobile password recovery at `POST /api/mobile/auth/forgot-password`,
+  `GET /api/mobile/auth/validate-reset-token`,
+  `POST /api/mobile/auth/reset-password`, and authenticated
+  `POST /api/mobile/auth/set-password`
 - Google web OAuth at `/api/auth/google/{prepare,redirect,callback}` and mobile
   Google sign-in at `POST /api/mobile/auth/google`
 - Electron bearer-token auth under `/api/electron/auth`; Google OAuth returns

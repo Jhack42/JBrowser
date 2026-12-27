@@ -1,6 +1,7 @@
 package com.example.myapplication.browser.engine
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.View
 import android.webkit.CookieManager
@@ -10,6 +11,7 @@ import android.webkit.PermissionRequest
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebView.HitTestResult
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -26,16 +28,18 @@ fun BrowserEngine(
     activeTabId: Long,
     javaScriptEnabled: Boolean,
     onPageState: (Long, String?, String?, Int, Boolean, Boolean, Boolean) -> Unit,
+    onFavicon: (Long, String?, Bitmap?) -> Unit,
     onDownload: (String, String?, String?, String?) -> Unit,
     onWebPermissionRequest: (PermissionRequest) -> Unit,
     onWebViewReady: (Long, WebView?) -> Unit,
     onStateSaved: (Long, Bundle) -> Unit,
+    onLinkLongPress: (String, String?, String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: return
     Box(modifier) {
         key(activeTab.id) {
-            SystemWebView(activeTab, true, javaScriptEnabled, onPageState, onDownload, onWebPermissionRequest, onWebViewReady, onStateSaved)
+            SystemWebView(activeTab, true, javaScriptEnabled, onPageState, onFavicon, onDownload, onWebPermissionRequest, onWebViewReady, onStateSaved, onLinkLongPress)
         }
     }
 }
@@ -46,16 +50,20 @@ private fun SystemWebView(
     visible: Boolean,
     javaScriptEnabled: Boolean,
     onPageState: (Long, String?, String?, Int, Boolean, Boolean, Boolean) -> Unit,
+    onFavicon: (Long, String?, Bitmap?) -> Unit,
     onDownload: (String, String?, String?, String?) -> Unit,
     onWebPermissionRequest: (PermissionRequest) -> Unit,
     onWebViewReady: (Long, WebView?) -> Unit,
-    onStateSaved: (Long, Bundle) -> Unit
+    onStateSaved: (Long, Bundle) -> Unit,
+    onLinkLongPress: (String, String?, String?) -> Unit
 ) {
     val latestPageState = rememberUpdatedState(onPageState)
+    val latestFavicon = rememberUpdatedState(onFavicon)
     val latestDownload = rememberUpdatedState(onDownload)
     val latestPermissionRequest = rememberUpdatedState(onWebPermissionRequest)
     val latestWebViewReady = rememberUpdatedState(onWebViewReady)
     val latestStateSaved = rememberUpdatedState(onStateSaved)
+    val latestLinkLongPress = rememberUpdatedState(onLinkLongPress)
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -78,6 +86,7 @@ private fun SystemWebView(
                     }
 
                     override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                        if (favicon != null) latestFavicon.value(tab.id, url ?: view.url, favicon)
                         latestPageState.value(tab.id, url, view.title, 0, true, view.canGoBack(), view.canGoForward())
                     }
 
@@ -86,6 +95,9 @@ private fun SystemWebView(
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
+                    override fun onReceivedIcon(view: WebView, icon: Bitmap) {
+                        latestFavicon.value(tab.id, view.url, icon)
+                    }
                     override fun onPermissionRequest(request: PermissionRequest) {
                         latestPermissionRequest.value(request)
                     }
@@ -101,6 +113,20 @@ private fun SystemWebView(
                 setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
                     latestDownload.value(url, userAgent, contentDisposition, mimeType)
                 })
+                setOnLongClickListener { clickedView ->
+                    val webView = clickedView as? WebView ?: return@setOnLongClickListener false
+                    val hit = webView.hitTestResult
+                    val link = when (hit.type) {
+                        HitTestResult.SRC_ANCHOR_TYPE,
+                        HitTestResult.SRC_IMAGE_ANCHOR_TYPE,
+                        HitTestResult.IMAGE_TYPE -> hit.extra?.takeIf { it.isNotBlank() }
+                        else -> null
+                    }
+                    if (link == null) false else {
+                        latestLinkLongPress.value(link, webView.title, hit.extra)
+                        true
+                    }
+                }
                 latestWebViewReady.value(tab.id, this)
             }
         },

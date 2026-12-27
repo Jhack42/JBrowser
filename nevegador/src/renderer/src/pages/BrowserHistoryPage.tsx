@@ -650,17 +650,15 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       return endedAt === undefined || event.occurredAt <= endedAt
     })
     const startupOpenIds = new Set<string>()
-    for (const event of usableTimeline) {
-      if (event.type !== 'tab_opened') continue
-      const sessionEvents = usableTimeline.filter(
-        (candidate) =>
-          candidate.sessionId === event.sessionId &&
-          candidate.type === 'tab_opened' &&
-          candidate.occurredAt >= event.occurredAt - 2_000 &&
-          candidate.occurredAt <= event.occurredAt + 2_000
-      )
-      if (sessionEvents.length >= 2) {
-        sessionEvents.forEach((candidate) => startupOpenIds.add(candidate.id))
+    for (let eventIndex = 0; eventIndex < usableTimeline.length; eventIndex += 1) {
+      const event = usableTimeline[eventIndex]
+      if (event.type !== 'session_started') continue
+      for (let nextIndex = eventIndex + 1; nextIndex < usableTimeline.length; nextIndex += 1) {
+        const nextEvent = usableTimeline[nextIndex]
+        if (nextEvent.sessionId !== event.sessionId || nextEvent.type !== 'tab_opened') {
+          break
+        }
+        if (nextEvent.type === 'tab_opened') startupOpenIds.add(nextEvent.id)
       }
     }
     const closeRedirectTargets = new Map<string, BrowserActivityEvent>()
@@ -834,16 +832,28 @@ export default function BrowserHistoryPage(): React.JSX.Element {
 
       const headerSpace = vertical ? 60 : 280
       const eventStep = vertical ? 132 : 260
-      const startupAnchorEvent = dayEvents.find((event) => startupOpenIds.has(event.id))
-      const startupAnchorIndex = startupAnchorEvent ? dayEvents.indexOf(startupAnchorEvent) : -1
-      let compactIndex = 0
+      const displayIndexByEventId = new Map<string, number>()
+      let displayCursor = 0
+      for (let eventIndex = 0; eventIndex < dayEvents.length; eventIndex += 1) {
+        const event = dayEvents[eventIndex]
+        if (startupOpenIds.has(event.id)) continue
+        displayIndexByEventId.set(event.id, displayCursor)
+        if (event.type === 'session_started') {
+          displayCursor += 1
+          const startupRow = displayCursor
+          for (let nextIndex = eventIndex + 1; nextIndex < dayEvents.length; nextIndex += 1) {
+            const nextEvent = dayEvents[nextIndex]
+            if (nextEvent.sessionId !== event.sessionId || nextEvent.type !== 'tab_opened') {
+              break
+            }
+            displayIndexByEventId.set(nextEvent.id, startupRow)
+          }
+        }
+        displayCursor = Math.max(displayCursor, (displayIndexByEventId.get(event.id) ?? 0) + 1)
+      }
+      const displayCount = displayCursor
       dayEvents.forEach((event, index) => {
-        const isStartupOpen = startupOpenIds.has(event.id)
-        const timelineIndex = isStartupOpen
-          ? startupAnchorIndex
-          : index > startupAnchorIndex && startupAnchorIndex >= 0
-            ? startupAnchorIndex + 1 + compactIndex++
-            : index
+        const timelineIndex = displayIndexByEventId.get(event.id) ?? index
         const timeOffset = mainOffset + headerSpace + timelineIndex * eventStep
         if (isSessionBoundaryEvent(event)) {
           const boundaryWidth = vertical ? headerWidth : 36
@@ -928,7 +938,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
         })
       })
 
-      mainOffset += headerSpace + dayEvents.length * eventStep + 28
+      mainOffset += headerSpace + displayCount * eventStep + 28
     }
 
     if (laneCount > 1) {

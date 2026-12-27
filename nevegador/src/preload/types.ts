@@ -209,6 +209,7 @@ export interface BrowserHistoryAPI {
   clear: () => Promise<void>
   open: (url: string, disposition: 'current' | 'new') => Promise<void>
   copyUrl: (url: string) => Promise<void>
+  copyText: (text: string) => Promise<void>
   onUpdated: (callback: () => void) => () => void
 }
 

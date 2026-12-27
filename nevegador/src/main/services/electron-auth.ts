@@ -419,7 +419,10 @@ export class ElectronAuthService {
         body: init.body
       })
     } catch (error) {
-      throw new Error('No se pudo conectar con el servidor de JBrowser.', { cause: error })
+      throw new Error(
+        `No se pudo conectar con el servidor de JBrowser: ${init.method} ${url.toString()}`,
+        { cause: error }
+      )
     }
 
     const text = await response.text()
@@ -428,7 +431,7 @@ export class ElectronAuthService {
       body = JSON.parse(text)
     } catch (error) {
       throw new Error(
-        `El servidor de JBrowser devolvió una respuesta inválida (HTTP ${response.status}).`,
+        `El servidor de JBrowser devolvió una respuesta inválida: ${init.method} ${url.toString()} (HTTP ${response.status}).`,
         {
           cause: error
         }
@@ -443,7 +446,9 @@ export class ElectronAuthService {
       const message =
         typeof body.message === 'string' ? body.message : 'No se pudo completar la solicitud.'
       const errors = isRecord(body.errors) ? JSON.stringify(body.errors) : undefined
-      throw new Error(`${message} (HTTP ${response.status})${errors ? ` Detalles: ${errors}` : ''}`)
+      throw new Error(
+        `${message}: ${init.method} ${url.toString()} (HTTP ${response.status})${errors ? ` Detalles: ${errors}` : ''}`
+      )
     }
     return body
   }

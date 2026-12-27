@@ -1136,6 +1136,15 @@ export default function BrowserHistoryPage(): React.JSX.Element {
       })
   }
 
+  const copySyncError = (): void => {
+    void window.browserHistory
+      .copyText(syncError)
+      .then(() => setNotice('Se copió el origen del error.'))
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : 'No se pudo copiar el error.')
+      })
+  }
+
   const clearHistory = (): void => {
     if (!window.confirm('¿Eliminar todo el historial de navegación?')) return
     void window.browserHistory
@@ -1233,9 +1242,19 @@ export default function BrowserHistoryPage(): React.JSX.Element {
           </p>
         )}
         {syncError && viewMode === 'timeline' && (
-          <p className="mb-[14px] text-xs text-[#ffcf8a]" role="status">
-            El historial de este dispositivo sigue disponible localmente. {syncError}
-          </p>
+          <div className="mb-[14px] flex items-center gap-2 text-xs text-[#ffcf8a]" role="status">
+            <p className="min-w-0 flex-1">
+              El historial de este dispositivo sigue disponible localmente. {syncError}
+            </p>
+            <button
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#594d36] bg-[#2b281f] px-2.5 py-1.5 text-[#ffdda1] hover:bg-[#393221]"
+              onClick={copySyncError}
+              type="button"
+            >
+              <Copy size={13} />
+              Copiar error
+            </button>
+          </div>
         )}
 
         {viewMode === 'list' &&

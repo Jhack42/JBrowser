@@ -3061,6 +3061,12 @@ ipcMain.handle('history:copy-url', (event, url: string) => {
   clipboard.writeText(url)
 })
 
+ipcMain.handle('history:copy-text', (event, text: string) => {
+  getHistoryOwner(event.sender)
+  if (typeof text !== 'string') throw new Error('El texto no es válido.')
+  clipboard.writeText(text)
+})
+
 ipcMain.handle('browser-import:detect-sources', (event) => {
   getSession(event.sender.id)
   return getDetectedBrowserSources()

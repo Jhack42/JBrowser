@@ -34,6 +34,7 @@ const browserHistory: BrowserHistoryAPI = {
   clear: () => ipcRenderer.invoke('history:clear'),
   open: (url, disposition) => ipcRenderer.invoke('history:open', url, disposition),
   copyUrl: (url) => ipcRenderer.invoke('history:copy-url', url),
+  copyText: (text) => ipcRenderer.invoke('history:copy-text', text),
   onUpdated: (callback) => {
     const listener = (): void => callback()
     ipcRenderer.on('history:updated', listener)

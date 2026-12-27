@@ -394,7 +394,6 @@ public class BrowserHistoryController {
                     .setParameter("sessionId", sessionId)
                     .setParameter("windowId", windowId)
                     .setParameter("tabId", tabId)
-                    .setParameter("previousTabId", previousTabId)
                     .setParameter("entryId", eventId)
                     .setParameter("sequence", eventSequence.longValue())
                     .setParameter("previousEntry", previousEntries.isEmpty() ? null : previousEntries.get(0))
@@ -422,8 +421,7 @@ public class BrowserHistoryController {
                 .setParameter("eventId", eventId)
                 .setParameter("windowId", windowId)
                 .setParameter("tabId", tabId)
-                .setParameter("previousClientTabId",
-                        request.previousTabId() == null ? null : parseUuid(request.previousTabId()))
+                .setParameter("previousTabId", previousTabId)
                 .setParameter("tabSortOrder", request.tabSortOrder())
                 .setParameter("tabTitle", bounded(request.tabTitle() == null
                         ? request.pageTitle()

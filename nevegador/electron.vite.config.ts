@@ -24,7 +24,7 @@ export default defineConfig({
     server: {
       port: Number.isInteger(rendererPort) && rendererPort > 0 ? rendererPort : 5173,
       strictPort: false,
-      hmr: { protocol: 'ws', host: 'localhost' }
+      hmr: { protocol: 'ws', host: '127.0.0.1', port: rendererPort }
     },
     optimizeDeps: {
       include: ['react', 'react-dom/client', '@xyflow/react'],

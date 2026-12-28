@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS user_devices (
     user_id BIGINT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
     installation_id UUID NOT NULL,
     device_name VARCHAR(120) NOT NULL,
-    platform VARCHAR(20) NOT NULL CHECK (platform IN ('windows', 'macos', 'linux')),
+    platform VARCHAR(20) NOT NULL,
     os_version VARCHAR(80),
     app_version VARCHAR(40),
     locale VARCHAR(35),
@@ -114,6 +114,13 @@ CREATE TABLE IF NOT EXISTS user_devices (
     CONSTRAINT uq_user_devices_id_user UNIQUE (id, user_id),
     CONSTRAINT ck_user_devices_timezone CHECK (length(timezone_id) BETWEEN 1 AND 64)
 );
+
+-- Reejecutar este bloque actualiza la restriccion de plataforma en bases existentes.
+ALTER TABLE user_devices DROP CONSTRAINT IF EXISTS user_devices_platform_check;
+ALTER TABLE user_devices DROP CONSTRAINT IF EXISTS ck_user_devices_platform;
+ALTER TABLE user_devices
+    ADD CONSTRAINT ck_user_devices_platform
+    CHECK (platform IN ('windows', 'macos', 'linux', 'android'));
 
 CREATE INDEX IF NOT EXISTS idx_user_devices_user_last_seen
     ON user_devices(user_id, last_seen_at DESC);

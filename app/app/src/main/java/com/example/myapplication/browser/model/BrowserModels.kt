@@ -26,7 +26,13 @@ data class HistoryEntry(
     val url: String,
     val title: String,
     val visitedAt: Long,
-    val faviconUrl: String? = null
+    val faviconUrl: String? = null,
+    val faviconFallbackUrl: String? = null,
+)
+
+data class HistoryPage(
+    val entries: List<HistoryEntry>,
+    val hasMore: Boolean,
 )
 
 data class DownloadEntry(

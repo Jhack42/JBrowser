@@ -3,6 +3,7 @@ package com.example.myapplication.auth
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -12,12 +13,15 @@ data class AuthUiState(
     val isAuthenticated: Boolean = false,
     val isCheckingSession: Boolean = true,
     val isLoading: Boolean = false,
+    val isDeviceLinked: Boolean = false,
+    val isRegisteringDevice: Boolean = false,
     val email: String = "",
     val verificationEmail: String? = null,
     val verificationCode: String? = null,
     val resetToken: String? = null,
     val message: String? = null,
     val error: String? = null,
+    val deviceLinkError: String? = null,
 )
 
 class AuthViewModel(application: Application) : AndroidViewModel(application) {
@@ -54,6 +58,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(isCheckingSession = false, isAuthenticated = true, email = user.email)
                     }
+                    scheduleDeviceRegistration(token)
                 }
             } catch (exception: Exception) {
                 _uiState.update {
@@ -73,6 +78,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(isAuthenticated = true, email = user.email, message = null, error = null)
         }
+        scheduleDeviceRegistration(token)
     }
 
     fun register(username: String, email: String, password: String) = execute {
@@ -143,13 +149,27 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     isAuthenticated = false,
+                    isDeviceLinked = false,
+                    isRegisteringDevice = false,
                     email = "",
                     message = if (logoutError == null) "Sesión cerrada."
                     else "Se cerró la sesión en este dispositivo; no se pudo revocar en el servidor: $logoutError",
                     error = null,
+                    deviceLinkError = null,
                 )
             }
         }
+    }
+
+    fun retryDeviceRegistration() {
+        val token = sessionToken
+        if (token == null) {
+            _uiState.update {
+                it.copy(deviceLinkError = "Inicia sesión de nuevo para vincular este dispositivo.")
+            }
+            return
+        }
+        viewModelScope.launch { registerDevice(token) }
     }
 
     fun clearNotices() {
@@ -169,5 +189,30 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isLoading = false) }
             }
         }
+    }
+
+    private suspend fun registerDevice(token: String) {
+        _uiState.update {
+            it.copy(isRegisteringDevice = true, isDeviceLinked = false, deviceLinkError = null)
+        }
+        try {
+            repository.registerDevice(token)
+            _uiState.update { it.copy(isDeviceLinked = true, deviceLinkError = null) }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            _uiState.update {
+                it.copy(
+                    isDeviceLinked = false,
+                    deviceLinkError = exception.message ?: "No se pudo vincular este dispositivo.",
+                )
+            }
+        } finally {
+            _uiState.update { it.copy(isRegisteringDevice = false) }
+        }
+    }
+
+    private fun scheduleDeviceRegistration(token: String) {
+        viewModelScope.launch { registerDevice(token) }
     }
 }

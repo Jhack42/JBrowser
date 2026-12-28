@@ -26,10 +26,17 @@ import kotlinx.coroutines.flow.update
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = BrowserRepository(application)
     private val webViewStates = mutableMapOf<Long, Bundle>()
+    private val activeHistoryVisitIds = mutableMapOf<Long, Long>()
+    private var historyQuery = ""
+    private var historyOffset = 0
     private val _uiState = MutableStateFlow(BrowserUiState(themeMode = repository.themeMode(), dynamicColor = repository.dynamicColor(), javaScriptEnabled = repository.javaScriptEnabled()))
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
-    private val _history = MutableStateFlow(repository.history())
+    private val _history = MutableStateFlow(repository.history(requestedLimit = HISTORY_PAGE_SIZE).entries)
     val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
+    private val _recentHistory = MutableStateFlow(repository.recentHistory())
+    val recentHistory: StateFlow<List<HistoryEntry>> = _recentHistory.asStateFlow()
+    private val _hasMoreHistory = MutableStateFlow(repository.history(requestedLimit = HISTORY_PAGE_SIZE).hasMore)
+    val hasMoreHistory: StateFlow<Boolean> = _hasMoreHistory.asStateFlow()
     private val _bookmarks = MutableStateFlow(repository.bookmarks())
     val bookmarks: StateFlow<List<BrowserBookmark>> = _bookmarks.asStateFlow()
     private val _downloads = MutableStateFlow(emptyList<DownloadEntry>())
@@ -100,7 +107,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             } else state.copy(tabs = remaining, activeTabId = if (state.activeTabId == id) remaining.last().id else state.activeTabId)
         }
         webViewStates.remove(id)
+        activeHistoryVisitIds.remove(id)
         refreshBookmarkState()
+    }
+
+    override fun onCleared() {
+        repository.close()
+        super.onCleared()
     }
 
     fun restoreWebViewState(id: Long, webView: WebView) {
@@ -113,34 +126,57 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun goHome() {
-        _uiState.update { state -> state.copy(tabs = state.tabs.map { if (it.id == state.activeTabId) it.copy(url = "", title = "Nueva pestaña", progress = 0, isLoading = false, canGoBack = false, canGoForward = false) else it }) }
+        val activeTabId = _uiState.value.activeTabId
+        activeHistoryVisitIds.remove(activeTabId)
+        _uiState.update { state -> state.copy(tabs = state.tabs.map { if (it.id == state.activeTabId) it.copy(url = "", title = "Nueva pestaña", progress = 0, isLoading = false, canGoBack = false, canGoForward = false, faviconUrl = null) else it }) }
         _isBookmarked.value = false
     }
 
     fun navigate(input: String) {
         val url = resolveAddress(input) ?: return
-        _uiState.update { state -> state.copy(tabs = state.tabs.map { if (it.id == state.activeTabId) it.copy(url = url, title = "Cargando…", progress = 0, isLoading = true) else it }) }
+        _uiState.update { state -> state.copy(tabs = state.tabs.map { if (it.id == state.activeTabId) it.copy(url = url, title = "Cargando…", progress = 0, isLoading = true, faviconUrl = null) else it }) }
         _isBookmarked.value = repository.isBookmarked(url)
     }
 
     fun updatePage(tabId: Long, url: String?, title: String?, progress: Int, loading: Boolean, canGoBack: Boolean, canGoForward: Boolean) {
         var finished: BrowserTab? = null
+        var metadataUpdate: BrowserTab? = null
         _uiState.update { state ->
             state.copy(tabs = state.tabs.map { tab ->
                 if (tab.id != tabId) tab else {
                     val updatedUrl = url?.takeIf(String::isNotBlank) ?: tab.url
-                    val favicon = tab.faviconUrl
-                        ?: updatedUrl.takeIf { it.startsWith("http") }?.let { faviconFor(it) }
-                    val next = tab.copy(url = updatedUrl, title = title?.takeIf(String::isNotBlank) ?: tab.title, progress = progress, isLoading = loading, canGoBack = canGoBack, canGoForward = canGoForward, faviconUrl = favicon)
-                    if (tab.isLoading && !loading && updatedUrl.isNotBlank()) finished = next
+                    val startingNewDocument = loading && progress == 0 && updatedUrl != tab.url
+                    val favicon = if (startingNewDocument) null else tab.faviconUrl
+                    val nextTitle = title?.takeIf(String::isNotBlank)
+                        ?: if (loading && progress == 0) "Cargando…"
+                        else if (loading && updatedUrl != tab.url) "Cargando…"
+                        else tab.title
+                    val next = tab.copy(url = updatedUrl, title = nextTitle, progress = progress, isLoading = loading, canGoBack = canGoBack, canGoForward = canGoForward, faviconUrl = favicon)
+                    if (tab.isLoading && !loading && isWebUrl(updatedUrl)) finished = next
+                    else if (!loading && isWebUrl(updatedUrl) && activeHistoryVisitIds.containsKey(tabId)) {
+                        metadataUpdate = next
+                    }
                     next
                 }
             })
         }
         finished?.let {
-            if (!it.isIncognito) repository.addHistory(HistoryEntry(System.currentTimeMillis(), it.url, it.title, System.currentTimeMillis(), it.faviconUrl))
-            _history.value = repository.history()
+            if (!it.isIncognito) {
+                val visitedAt = System.currentTimeMillis()
+                val id = repository.addHistory(
+                    HistoryEntry(0L, it.url, it.title, visitedAt, it.faviconUrl),
+                )
+                activeHistoryVisitIds[tabId] = id
+                refreshHistory()
+            } else {
+                activeHistoryVisitIds.remove(tabId)
+            }
             if (_uiState.value.activeTabId == tabId) refreshBookmarkState()
+        }
+        metadataUpdate?.let { page ->
+            activeHistoryVisitIds[tabId]?.let { id ->
+                if (repository.updateHistoryVisit(id, page.url, page.title)) refreshHistory()
+            }
         }
     }
 
@@ -155,8 +191,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             })
         }
         if (!isIncognito) {
-            repository.updateHistoryFavicon(pageUrl, faviconUrl)
-            _history.value = repository.history()
+            activeHistoryVisitIds[tabId]?.let { id ->
+                if (repository.updateHistoryFavicon(id, pageUrl, faviconUrl)) refreshHistory()
+            }
         }
     }
 
@@ -221,12 +258,52 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun removeBookmark(url: String) { repository.removeBookmark(url); _bookmarks.value = repository.bookmarks(); refreshBookmarkState() }
-    fun clearHistory() { repository.clearHistory(); _history.value = emptyList() }
+    fun clearHistory() {
+        repository.clearHistory()
+        activeHistoryVisitIds.clear()
+        _history.value = emptyList()
+        _recentHistory.value = emptyList()
+        historyOffset = 0
+        _hasMoreHistory.value = false
+    }
+
     fun removeHistoryEntry(id: Long) {
         repository.removeHistoryEntry(id)
-        _history.value = repository.history()
+        refreshHistory()
     }
+
+    fun searchHistory(query: String) {
+        val normalizedQuery = query.trim()
+        if (historyQuery == normalizedQuery) return
+        historyQuery = normalizedQuery
+        refreshHistory()
+    }
+
+    fun loadMoreHistory() {
+        if (!_hasMoreHistory.value) return
+        val page = repository.history(historyQuery, historyOffset, HISTORY_PAGE_SIZE)
+        _history.update { current -> (current + page.entries).distinctBy(HistoryEntry::id) }
+        historyOffset += page.entries.size
+        _hasMoreHistory.value = page.hasMore
+    }
+
     fun refreshBookmarkState() { _isBookmarked.value = _uiState.value.activeTab.url.let(repository::isBookmarked) }
 
-    private fun faviconFor(url: String): String? = runCatching { "https://www.google.com/s2/favicons?domain=${android.net.Uri.parse(url).host}&sz=64" }.getOrNull()
+    private fun refreshHistory() {
+        val page = repository.history(historyQuery, 0, HISTORY_PAGE_SIZE)
+        _history.value = page.entries
+        _recentHistory.value = repository.recentHistory()
+        historyOffset = page.entries.size
+        _hasMoreHistory.value = page.hasMore
+    }
+
+    private fun isWebUrl(value: String): Boolean {
+        val uri = android.net.Uri.parse(value)
+        return (uri.scheme.equals("http", true) || uri.scheme.equals("https", true))
+            && !uri.host.isNullOrBlank()
+    }
+
+    private companion object {
+        const val HISTORY_PAGE_SIZE = 100
+    }
 }

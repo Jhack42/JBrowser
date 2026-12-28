@@ -87,11 +87,23 @@ private fun SystemWebView(
 
                     override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                         if (favicon != null) latestFavicon.value(tab.id, url ?: view.url, favicon)
-                        latestPageState.value(tab.id, url, view.title, 0, true, view.canGoBack(), view.canGoForward())
+                        latestPageState.value(tab.id, url, null, 0, true, view.canGoBack(), view.canGoForward())
                     }
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         latestPageState.value(tab.id, url, view.title, 100, false, view.canGoBack(), view.canGoForward())
+                    }
+
+                    override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                        latestPageState.value(
+                            tab.id,
+                            url,
+                            view.title,
+                            view.progress,
+                            view.progress < 100,
+                            view.canGoBack(),
+                            view.canGoForward(),
+                        )
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
@@ -103,7 +115,15 @@ private fun SystemWebView(
                     }
 
                     override fun onProgressChanged(view: WebView, newProgress: Int) {
-                        latestPageState.value(tab.id, view.url, view.title, newProgress, newProgress < 100, view.canGoBack(), view.canGoForward())
+                        latestPageState.value(
+                            tab.id,
+                            view.url,
+                            view.title.takeIf { newProgress >= 100 },
+                            newProgress,
+                            newProgress < 100,
+                            view.canGoBack(),
+                            view.canGoForward(),
+                        )
                     }
 
                     override fun onReceivedTitle(view: WebView, title: String?) {

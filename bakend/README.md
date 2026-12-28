@@ -194,6 +194,9 @@ The migrated endpoints are:
 - Mobile registration and email verification at
   `POST /api/mobile/auth/register`, `GET|POST /api/mobile/auth/verify-email`,
   and `POST /api/mobile/auth/resend-verification`
+- Authenticated Android device linking at `POST /api/mobile/devices/register`.
+  The app creates a random installation ID, registers after login/session restore,
+  and can retry from Settings; each account can have multiple linked devices.
 - `POST /api/auth/forgot-password`, `GET /api/auth/validate-reset-token`,
   `POST /api/auth/reset-password`, and authenticated `POST /api/auth/set-password`
 - Mobile password recovery at `POST /api/mobile/auth/forgot-password`,

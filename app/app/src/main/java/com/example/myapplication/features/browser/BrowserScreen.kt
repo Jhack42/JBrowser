@@ -110,7 +110,7 @@ private data class LinkContextMenuData(
 @Composable
 fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit) {
     val state by viewModel.uiState.collectAsState()
-    val history by viewModel.history.collectAsState()
+    val recentHistory by viewModel.recentHistory.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
     val isBookmarked by viewModel.isBookmarked.collectAsState()
     val webViews = remember { mutableStateMapOf<Long, WebView>() }
@@ -159,7 +159,7 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
                 if (active.url.isBlank()) {
                     HomeScreen(
                         bookmarks = bookmarks,
-                        history = history,
+                        history = recentHistory,
                         onOpenUrl = viewModel::navigate,
                         onOpenBookmarks = { openDestination("bookmarks") },
                         onOpenHistory = { openDestination("history") },

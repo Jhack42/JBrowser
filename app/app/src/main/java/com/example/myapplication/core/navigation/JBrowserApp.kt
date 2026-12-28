@@ -69,6 +69,10 @@ fun JBrowserApp(
                     viewModel,
                     onBack = { navController.popBackStack() },
                     authEmail = authState.email,
+                    isDeviceLinked = authState.isDeviceLinked,
+                    isRegisteringDevice = authState.isRegisteringDevice,
+                    deviceLinkError = authState.deviceLinkError,
+                    onRetryDeviceRegistration = authViewModel::retryDeviceRegistration,
                     onLogout = authViewModel::logout,
                 )
             }

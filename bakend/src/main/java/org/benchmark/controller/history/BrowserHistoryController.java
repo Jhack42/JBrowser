@@ -26,7 +26,7 @@ import java.util.UUID;
 
 @Path("/api/electron/history")
 public class BrowserHistoryController {
-    private static final Set<String> PLATFORMS = Set.of("windows", "macos", "linux");
+    private static final Set<String> PLATFORMS = Set.of("windows", "macos", "linux", "android");
     private static final Set<String> EVENT_TYPES = Set.of(
             "session_started", "session_ended", "window_focused", "window_blurred",
             "tab_opened", "tab_activated", "tab_closed", "tab_reordered", "navigation", "page_reloaded",

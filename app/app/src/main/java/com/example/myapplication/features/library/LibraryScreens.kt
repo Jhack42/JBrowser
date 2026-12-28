@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -31,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -53,22 +55,76 @@ import com.example.myapplication.browser.model.DownloadEntry
 import com.example.myapplication.browser.model.HistoryEntry
 import com.example.myapplication.browser.tabs.BrowserViewModel
 import com.example.myapplication.core.designsystem.SiteFavicon
+import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun HistoryScreen(viewModel: BrowserViewModel, onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
     val history by viewModel.history.collectAsState()
+    val hasMoreHistory by viewModel.hasMoreHistory.collectAsState()
+    var searchText by remember { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
+    LaunchedEffect(searchText) {
+        delay(250)
+        viewModel.searchHistory(searchText)
+    }
     LibraryScaffold("Historial", Icons.Outlined.History, onBack, action = {
         if (history.isNotEmpty()) IconButton(onClick = { confirmClear = true }) { Icon(Icons.Outlined.DeleteOutline, "Borrar historial") }
     }) {
-        if (history.isEmpty()) EmptyLibrary("Tu historial está limpio", "Las páginas que visites quedarán guardadas aquí.", Icons.Outlined.History)
-        else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            items(history, key = { it.id }) { entry ->
-                HistoryRow(
-                    entry = entry,
-                    onClick = { onOpenUrl(entry.url) },
-                    onRemove = { viewModel.removeHistoryEntry(entry.id) }
+        Column(Modifier.fillMaxSize()) {
+            OutlinedTextField(
+                value = searchText,
+                onValueChange = { searchText = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                label = { Text("Buscar por título, dirección o sitio") },
+                singleLine = true,
+            )
+            if (history.isEmpty()) {
+                EmptyLibrary(
+                    if (searchText.isBlank()) "Tu historial está limpio" else "No hay resultados",
+                    if (searchText.isBlank()) "Las páginas que visites quedarán guardadas aquí."
+                    else "Prueba con otro título, dirección o nombre de sitio.",
+                    Icons.Outlined.History,
                 )
+            } else {
+                val zone = remember { ZoneId.systemDefault() }
+                val groups = history.groupBy { Instant.ofEpochMilli(it.visitedAt).atZone(zone).toLocalDate() }
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    groups.forEach { (day, entries) ->
+                        item(key = "history-day-$day") {
+                            Text(
+                                historyDayLabel(day),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 12.dp, bottom = 5.dp),
+                            )
+                        }
+                        items(entries, key = { it.id }) { entry ->
+                            HistoryRow(
+                                entry = entry,
+                                onClick = { onOpenUrl(entry.url) },
+                                onRemove = { viewModel.removeHistoryEntry(entry.id) },
+                            )
+                        }
+                    }
+                    if (hasMoreHistory) {
+                        item(key = "history-load-more") {
+                            TextButton(
+                                onClick = viewModel::loadMoreHistory,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Cargar más") }
+                        }
+                    }
+                }
             }
         }
     }
@@ -111,6 +167,10 @@ fun SettingsScreen(
     viewModel: BrowserViewModel,
     onBack: () -> Unit,
     authEmail: String,
+    isDeviceLinked: Boolean,
+    isRegisteringDevice: Boolean,
+    deviceLinkError: String?,
+    onRetryDeviceRegistration: () -> Unit,
     onLogout: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -119,6 +179,27 @@ fun SettingsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Cuenta", style = MaterialTheme.typography.titleLarge)
                 Text(authEmail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    when {
+                        isRegisteringDevice -> "Vinculando este dispositivo…"
+                        isDeviceLinked -> "Este dispositivo está vinculado a tu cuenta."
+                        else -> "Este dispositivo todavía no está vinculado."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (deviceLinkError == null) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.error,
+                )
+                deviceLinkError?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Button(
+                        onClick = onRetryDeviceRegistration,
+                        enabled = !isRegisteringDevice,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (isRegisteringDevice) CircularProgressIndicator()
+                        else Text("Reintentar vinculación")
+                    }
+                }
                 Button(onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
                     Text("Cerrar sesión")
                 }
@@ -191,7 +272,11 @@ private fun EmptyLibrary(title: String, description: String, icon: ImageVector) 
 private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, onRemove: () -> Unit) {
     Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SiteFavicon(entry.url, faviconUrl = entry.faviconUrl)
+            SiteFavicon(
+                entry.url,
+                faviconUrl = entry.faviconUrl,
+                fallbackFaviconUrl = entry.faviconFallbackUrl,
+            )
             Column(Modifier.weight(1f)) {
                 Text(entry.title.ifBlank { entry.url }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(entry.url.removePrefix("https://").removePrefix("http://"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -201,6 +286,17 @@ private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, onRemove: () ->
                 Icon(Icons.Outlined.DeleteOutline, "Eliminar del historial", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+}
+
+private fun historyDayLabel(day: LocalDate): String {
+    val today = LocalDate.now()
+    return when (day) {
+        today -> "Hoy"
+        today.minusDays(1) -> "Ayer"
+        else -> day.format(
+            DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.getDefault()),
+        ).replaceFirstChar { it.titlecase(Locale.getDefault()) }
     }
 }
 

@@ -2,6 +2,7 @@ package com.example.myapplication.browser.data
 
 import android.app.DownloadManager
 import android.content.Context
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -9,54 +10,90 @@ import android.os.Environment
 import com.example.myapplication.browser.model.BrowserBookmark
 import com.example.myapplication.browser.model.DownloadEntry
 import com.example.myapplication.browser.model.HistoryEntry
+import com.example.myapplication.browser.model.HistoryPage
 import org.json.JSONArray
 import org.json.JSONObject
 
 class BrowserRepository(context: Context) {
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences("jbrowser", Context.MODE_PRIVATE)
+    private val historyDatabase = BrowserHistoryDatabase(appContext)
 
-    fun history(): List<HistoryEntry> = readArray("history").mapNotNull { value ->
-        runCatching {
-            HistoryEntry(
-                value.getLong("id"),
-                value.getString("url"),
-                value.optString("title"),
-                value.getLong("visitedAt"),
-                value.optString("faviconUrl").takeIf { it.isNotBlank() }
-            )
-        }.getOrNull()
-    }.sortedByDescending { it.visitedAt }
-
-    fun addHistory(entry: HistoryEntry) {
-        val entries = history().filterNot { it.url == entry.url }.take(199).toMutableList()
-        entries.add(0, entry)
-        preferences.edit().putString("history", JSONArray().apply {
-            entries.forEach {
-                put(JSONObject()
-                    .put("id", it.id)
-                    .put("url", it.url)
-                    .put("title", it.title)
-                    .put("visitedAt", it.visitedAt)
-                    .put("faviconUrl", it.faviconUrl.orEmpty()))
-            }
-        }.toString()).apply()
+    init {
+        migrateLegacyHistory()
     }
 
-    fun updateHistoryFavicon(url: String, faviconUrl: String) {
-        val entries = history().map { entry ->
-            if (entry.url == url) entry.copy(faviconUrl = faviconUrl) else entry
-        }
-        preferences.edit().putString("history", JSONArray().apply {
-            entries.forEach {
-                put(JSONObject()
-                    .put("id", it.id)
-                    .put("url", it.url)
-                    .put("title", it.title)
-                    .put("visitedAt", it.visitedAt)
-                    .put("faviconUrl", it.faviconUrl.orEmpty()))
+    fun history(query: String = "", offset: Int = 0, requestedLimit: Int = 100): HistoryPage {
+        val limit = requestedLimit.coerceIn(1, MAX_HISTORY_PAGE_SIZE)
+        val pageOffset = offset.coerceAtLeast(0)
+        val search = query.trim().take(MAX_HISTORY_QUERY_LENGTH)
+        val selection = if (search.isBlank()) null else
+            "instr(lower(title), lower(?)) > 0 OR instr(lower(url), lower(?)) > 0 OR instr(lower(domain), lower(?)) > 0"
+        val selectionArgs = if (search.isBlank()) null else arrayOf(search, search, search)
+        val database = historyDatabase.readableDatabase
+        val entries = database.query(
+            BrowserHistoryDatabase.TABLE_NAME,
+            HISTORY_COLUMNS,
+            selection,
+            selectionArgs,
+            null,
+            null,
+            "visited_at DESC, _id DESC",
+            "${limit + 1} OFFSET $pageOffset",
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(
+                    HistoryEntry(
+                        id = cursor.getLong(cursor.getColumnIndexOrThrow("_id")),
+                        url = cursor.getString(cursor.getColumnIndexOrThrow("url")),
+                        title = cursor.getString(cursor.getColumnIndexOrThrow("title")),
+                        visitedAt = cursor.getLong(cursor.getColumnIndexOrThrow("visited_at")),
+                        faviconUrl = cursor.getString(cursor.getColumnIndexOrThrow("favicon_url")),
+                        faviconFallbackUrl = cursor.getString(cursor.getColumnIndexOrThrow("favicon_fallback_url")),
+                    ),
+                )
             }
-        }.toString()).apply()
+        }
+        return HistoryPage(entries.take(limit), entries.size > limit)
+    }
+
+    fun recentHistory(limit: Int = 10): List<HistoryEntry> = history(requestedLimit = limit).entries
+
+    fun addHistory(entry: HistoryEntry): Long {
+        require(isWebUrl(entry.url)) { "Solo se guardan visitas a páginas HTTP o HTTPS." }
+        return historyDatabase.writableDatabase.insertOrThrow(
+            BrowserHistoryDatabase.TABLE_NAME,
+            null,
+            historyValues(entry),
+        )
+    }
+
+    fun updateHistoryVisit(id: Long, url: String, title: String): Boolean {
+        if (!isWebUrl(url)) return false
+        val values = ContentValues().apply {
+            put("url", url)
+            put("title", historyTitle(title, url))
+            put("domain", Uri.parse(url).host.orEmpty().lowercase())
+            put("favicon_fallback_url", fallbackFaviconUrl(url))
+        }
+        return historyDatabase.writableDatabase.update(
+            BrowserHistoryDatabase.TABLE_NAME,
+            values,
+            "_id = ? AND (url != ? OR title != ?)",
+            arrayOf(id.toString(), url, historyTitle(title, url)),
+        ) > 0
+    }
+
+    fun updateHistoryFavicon(id: Long, pageUrl: String, faviconUrl: String): Boolean {
+        val faviconScheme = Uri.parse(faviconUrl).scheme
+        if (!isWebUrl(faviconUrl) && !faviconScheme.equals("file", ignoreCase = true)) return false
+        val values = ContentValues().apply { put("favicon_url", faviconUrl) }
+        return historyDatabase.writableDatabase.update(
+            BrowserHistoryDatabase.TABLE_NAME,
+            values,
+            "_id = ? AND url = ? AND (favicon_url IS NULL OR favicon_url != ?)",
+            arrayOf(id.toString(), pageUrl, faviconUrl),
+        ) > 0
     }
 
     fun cacheFavicon(url: String, bitmap: Bitmap): String? = runCatching {
@@ -78,21 +115,20 @@ class BrowserRepository(context: Context) {
         Uri.fromFile(file).toString()
     }.getOrNull()
 
-    fun clearHistory() = preferences.edit().remove("history").apply()
+    fun clearHistory() {
+        historyDatabase.writableDatabase.delete(BrowserHistoryDatabase.TABLE_NAME, null, null)
+        preferences.edit().remove("history").apply()
+    }
 
     fun removeHistoryEntry(id: Long) {
-        val entries = history().filterNot { it.id == id }
-        preferences.edit().putString("history", JSONArray().apply {
-            entries.forEach {
-                put(JSONObject()
-                    .put("id", it.id)
-                    .put("url", it.url)
-                    .put("title", it.title)
-                    .put("visitedAt", it.visitedAt)
-                    .put("faviconUrl", it.faviconUrl.orEmpty()))
-            }
-        }.toString()).apply()
+        historyDatabase.writableDatabase.delete(
+            BrowserHistoryDatabase.TABLE_NAME,
+            "_id = ?",
+            arrayOf(id.toString()),
+        )
     }
+
+    fun close() = historyDatabase.close()
 
     fun bookmarks(): List<BrowserBookmark> = readArray("bookmarks").mapNotNull { value ->
         runCatching { BrowserBookmark(value.getString("url"), value.optString("title")) }.getOrNull()
@@ -171,9 +207,83 @@ class BrowserRepository(context: Context) {
         (0 until array.length()).mapNotNull { array.optJSONObject(it) }
     }.getOrDefault(emptyList())
 
+    private fun migrateLegacyHistory() {
+        val legacyValue = preferences.getString("history", null) ?: return
+        val legacyArray = runCatching { JSONArray(legacyValue) }.getOrNull() ?: return
+        val database = historyDatabase.writableDatabase
+        if (database.rawQuery("SELECT 1 FROM ${BrowserHistoryDatabase.TABLE_NAME} LIMIT 1", null)
+                .use { it.moveToFirst() }) {
+            preferences.edit().remove("history").apply()
+            return
+        }
+        database.beginTransaction()
+        try {
+            for (index in 0 until legacyArray.length()) {
+                val value = legacyArray.optJSONObject(index) ?: continue
+                val entry = runCatching {
+                    HistoryEntry(
+                        id = value.optLong("id"),
+                        url = value.getString("url"),
+                        title = value.optString("title"),
+                        visitedAt = value.optLong("visitedAt"),
+                        faviconUrl = value.optString("faviconUrl").takeIf(String::isNotBlank),
+                    )
+                }.getOrNull() ?: continue
+                if (isWebUrl(entry.url)) {
+                    database.insertOrThrow(
+                        BrowserHistoryDatabase.TABLE_NAME,
+                        null,
+                        historyValues(entry),
+                    )
+                }
+            }
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+        preferences.edit().remove("history").apply()
+    }
+
+    private fun historyValues(entry: HistoryEntry): ContentValues = ContentValues().apply {
+        put("url", entry.url)
+        put("title", historyTitle(entry.title, entry.url))
+        put("domain", Uri.parse(entry.url).host.orEmpty().lowercase())
+        put("favicon_url", entry.faviconUrl)
+        put("favicon_fallback_url", entry.faviconFallbackUrl ?: fallbackFaviconUrl(entry.url))
+        put("visited_at", entry.visitedAt)
+    }
+
+    private fun isWebUrl(value: String): Boolean {
+        val uri = Uri.parse(value)
+        return (uri.scheme.equals("http", ignoreCase = true) || uri.scheme.equals("https", ignoreCase = true))
+                && !uri.host.isNullOrBlank()
+    }
+
+    private fun fallbackFaviconUrl(pageUrl: String): String? {
+        val page = Uri.parse(pageUrl)
+        val authority = page.authority ?: return null
+        return Uri.Builder().scheme(page.scheme).authority(authority).path("/favicon.ico").build().toString()
+    }
+
+    private fun historyTitle(title: String, url: String): String =
+        title.trim().takeUnless { it.isEmpty() || it == "Cargando…" } ?: url
+
     private fun fileName(url: String, contentDisposition: String?): String {
         val fromHeader = contentDisposition?.let { Regex("filename\\*?=(?:UTF-8''|\\\")?([^;\\\"]+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.getOrNull(1) }
         val fromUrl = Uri.parse(url).lastPathSegment
         return Uri.decode(fromHeader ?: fromUrl)?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "descarga"
+    }
+
+    private companion object {
+        val HISTORY_COLUMNS = arrayOf(
+            "_id",
+            "url",
+            "title",
+            "visited_at",
+            "favicon_url",
+            "favicon_fallback_url",
+        )
+        const val MAX_HISTORY_PAGE_SIZE = 100
+        const val MAX_HISTORY_QUERY_LENGTH = 200
     }
 }

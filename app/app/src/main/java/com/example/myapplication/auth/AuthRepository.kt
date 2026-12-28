@@ -2,16 +2,23 @@ package com.example.myapplication.auth
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.AtomicFile
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -27,8 +34,11 @@ data class AuthResponse(
 )
 
 class AuthRepository(context: Context) {
+    private val appContext = context.applicationContext
     private val preferences: SharedPreferences =
-        context.getSharedPreferences("jbrowser_auth", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences("jbrowser_auth", Context.MODE_PRIVATE)
+    private val installationIdFile = File(appContext.noBackupFilesDir, "device-installation-id")
+    private val installationIdStore = AtomicFile(installationIdFile)
     private val keyAlias = "jbrowser_session_key"
 
     suspend fun login(email: String, password: String): Pair<String, AuthUser> = withContext(Dispatchers.IO) {
@@ -96,7 +106,7 @@ class AuthRepository(context: Context) {
         }
 
     suspend fun restoreSession(token: String): AuthUser? = withContext(Dispatchers.IO) {
-        val response = request("GET", "/check", token = token)
+        val response = request("GET", "$MOBILE_AUTH_PATH/check", token = token)
         if (!response.optBoolean("authenticated")) return@withContext null
         val user = response.optJSONObject("user")
         AuthUser(
@@ -107,6 +117,43 @@ class AuthRepository(context: Context) {
 
     suspend fun logout(token: String) = withContext(Dispatchers.IO) {
         post("/logout", JSONObject(), token)
+    }
+
+    suspend fun registerDevice(token: String) = withContext(Dispatchers.IO) {
+        val installationId = installationId()
+        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
+        val model = Build.MODEL.orEmpty().trim()
+        val modelName = listOf(manufacturer, model)
+            .filter(String::isNotBlank)
+            .distinct()
+            .joinToString(" ")
+            .ifBlank { "Android" }
+        val deviceName = "$modelName (${installationId.take(6)})".take(120)
+        val osVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})".take(80)
+        val appVersion = try {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+                ?.take(40)
+                .orEmpty()
+        } catch (exception: android.content.pm.PackageManager.NameNotFoundException) {
+            throw IOException("No se pudo identificar la versión instalada de JBrowser", exception)
+        }
+        val response = request(
+            "POST",
+            MOBILE_DEVICE_REGISTRATION_PATH,
+            token,
+            JSONObject()
+                .put("installationId", installationId)
+                .put("deviceName", deviceName)
+                .put("platform", "android")
+                .put("osVersion", osVersion)
+                .put("appVersion", appVersion)
+                .put("locale", Locale.getDefault().toLanguageTag().take(35))
+                .put("timezoneId", TimeZone.getDefault().id.take(64)),
+        )
+        val registeredId = response.optString("installationId")
+        if (registeredId != installationId) {
+            throw IOException("El servidor no confirmó el registro de este dispositivo")
+        }
     }
 
     suspend fun storeToken(token: String) = withContext(Dispatchers.IO) {
@@ -159,7 +206,7 @@ class AuthRepository(context: Context) {
     }
 
     private fun post(path: String, body: JSONObject, token: String? = null): JSONObject =
-        request("POST", path, token, body)
+        request("POST", "$MOBILE_AUTH_PATH$path", token, body)
 
     private fun request(
         method: String,
@@ -167,7 +214,7 @@ class AuthRepository(context: Context) {
         token: String? = null,
         body: JSONObject? = null,
     ): JSONObject {
-        val connection = URL("$BASE_URL$AUTH_PATH$path").openConnection() as HttpURLConnection
+        val connection = URL("$BASE_URL$path").openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
             connection.connectTimeout = CONNECT_TIMEOUT_MS
@@ -193,9 +240,43 @@ class AuthRepository(context: Context) {
         }
     }
 
+    @Synchronized
+    private fun installationId(): String {
+        val stored = try {
+            installationIdStore.openRead().bufferedReader(Charsets.US_ASCII).use { it.readText().trim() }
+        } catch (_: FileNotFoundException) {
+            null
+        } catch (exception: IOException) {
+            throw IOException("No se pudo leer la identidad local de este dispositivo", exception)
+        }
+        if (stored != null) {
+            val parsed = try {
+                UUID.fromString(stored)
+            } catch (exception: IllegalArgumentException) {
+                throw IOException("El identificador local del dispositivo está dañado", exception)
+            }
+            if (parsed.toString() != stored) {
+                throw IOException("El identificador local del dispositivo no es válido")
+            }
+            return stored
+        }
+
+        val generated = UUID.randomUUID().toString()
+        val output = installationIdStore.startWrite()
+        try {
+            output.write(generated.toByteArray(Charsets.US_ASCII))
+            installationIdStore.finishWrite(output)
+        } catch (exception: IOException) {
+            installationIdStore.failWrite(output)
+            throw IOException("No se pudo guardar la identidad local de este dispositivo", exception)
+        }
+        return generated
+    }
+
     private companion object {
         const val BASE_URL = "https://jbrowser.jakdev.com"
-        const val AUTH_PATH = "/api/mobile/auth"
+        const val MOBILE_AUTH_PATH = "/api/mobile/auth"
+        const val MOBILE_DEVICE_REGISTRATION_PATH = "/api/mobile/devices/register"
         const val TOKEN_KEY = "session_token"
         const val IV_LENGTH = 12
         const val TAG_LENGTH_BITS = 128

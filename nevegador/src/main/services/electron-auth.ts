@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type {
+  BrowserDevicePlatform,
   ElectronAuthUpdate,
   ElectronAuthUser,
   ElectronRegistrationResult
@@ -57,6 +58,7 @@ export interface RemoteHistoryDevice {
   id: string
   name: string
   lastSeenAt: string
+  platform: BrowserDevicePlatform
 }
 
 export interface RemoteHistoryEvent {
@@ -78,6 +80,15 @@ export interface RemoteHistoryEvent {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isBrowserDevicePlatform(value: unknown): value is BrowserDevicePlatform {
+  return (
+    value === 'windows' ||
+    value === 'macos' ||
+    value === 'linux' ||
+    value === 'android'
+  )
 }
 
 function parseUser(value: unknown): ElectronAuthUser {
@@ -337,7 +348,14 @@ export class ElectronAuthService {
       typeof device.id === 'string' &&
       typeof device.name === 'string' &&
       typeof device.lastSeenAt === 'string'
-        ? [{ id: device.id, name: device.name, lastSeenAt: device.lastSeenAt }]
+        ? [
+            {
+              id: device.id,
+              name: device.name,
+              lastSeenAt: device.lastSeenAt,
+              platform: isBrowserDevicePlatform(device.platform) ? device.platform : 'unknown'
+            }
+          ]
         : []
     )
   }

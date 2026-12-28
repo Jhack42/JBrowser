@@ -184,7 +184,10 @@ export interface BrowserDevice {
   id: string
   name: string
   lastSeenAt: number
+  platform: BrowserDevicePlatform
 }
+
+export type BrowserDevicePlatform = 'windows' | 'macos' | 'linux' | 'android' | 'unknown'
 
 export interface BrowserHistoryPage {
   visits: BrowserHistoryVisit[]
@@ -223,6 +226,7 @@ export interface BrowserHistoryAPI {
   getTimeline: (deviceId?: string) => Promise<{
     deviceId: string
     localDeviceId: string
+    localDevicePlatform: BrowserDevicePlatform
     events: BrowserActivityEvent[]
     devices: BrowserDevice[]
     interactionTrackingEnabled: boolean

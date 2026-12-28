@@ -34,6 +34,7 @@ import type {
   BrowserActivityEvent,
   BrowserActivityType,
   BrowserDevice,
+  BrowserDevicePlatform,
   BrowserHistoryDeviceStatus,
   BrowserHistoryNavigationSyncStatus,
   BrowserHistoryQuery,
@@ -3273,6 +3274,7 @@ ipcMain.handle('history:get-timeline', async (event, deviceId?: string) => {
   const result: {
     deviceId: string
     localDeviceId: string
+    localDevicePlatform: BrowserDevicePlatform
     events: BrowserActivityEvent[]
     devices: BrowserDevice[]
     interactionTrackingEnabled: boolean
@@ -3280,6 +3282,7 @@ ipcMain.handle('history:get-timeline', async (event, deviceId?: string) => {
   } = {
     deviceId: deviceId ?? local.deviceId,
     localDeviceId: local.deviceId,
+    localDevicePlatform: getHistoryDeviceInfo(local.deviceId).platform,
     events: [],
     devices: [],
     interactionTrackingEnabled: local.interactionTrackingEnabled
@@ -3300,7 +3303,8 @@ ipcMain.handle('history:get-timeline', async (event, deviceId?: string) => {
     result.devices = remoteDevices.map((device) => ({
       id: device.id,
       name: device.name,
-      lastSeenAt: Date.parse(device.lastSeenAt) || 0
+      lastSeenAt: Date.parse(device.lastSeenAt) || 0,
+      platform: device.platform
     }))
     const selectedDeviceId = deviceId ?? local.deviceId
     result.deviceId = selectedDeviceId

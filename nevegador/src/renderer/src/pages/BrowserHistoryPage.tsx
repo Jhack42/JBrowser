@@ -18,14 +18,17 @@ import {
   Copy,
   ExternalLink,
   Globe2,
+  Monitor,
   MoreVertical,
   RefreshCw,
   Search,
+  Smartphone,
   Trash2
 } from 'lucide-react'
 import type {
   BrowserActivityEvent,
   BrowserDevice,
+  BrowserDevicePlatform,
   BrowserHistoryDeviceStatus,
   BrowserHistoryVisit
 } from '../../../preload/types'
@@ -40,6 +43,23 @@ interface VisitGroup {
 
 function localDayNumber(date: Date): number {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+}
+
+function DevicePlatformIcon({
+  platform
+}: {
+  platform: BrowserDevicePlatform
+}): React.JSX.Element {
+  const isMobile = platform === 'android'
+  const Icon = isMobile ? Smartphone : Monitor
+  return (
+    <Icon
+      aria-label={isMobile ? 'Celular' : 'Computadora'}
+      className="shrink-0 text-[#a9adba]"
+      role="img"
+      size={14}
+    />
+  )
 }
 
 function getActivityLabel(event: BrowserActivityEvent): string {
@@ -563,6 +583,8 @@ export default function BrowserHistoryPage(): React.JSX.Element {
   const [devices, setDevices] = useState<BrowserDevice[]>([])
   const [deviceId, setDeviceId] = useState('')
   const [localDeviceId, setLocalDeviceId] = useState('')
+  const [localDevicePlatform, setLocalDevicePlatform] =
+    useState<BrowserDevicePlatform>('unknown')
   const [listDeviceIds, setListDeviceIds] = useState<string[]>([])
   const [listDeviceStatuses, setListDeviceStatuses] = useState<BrowserHistoryDeviceStatus[]>([])
   const [listCheckedAt, setListCheckedAt] = useState<number | null>(null)
@@ -635,6 +657,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
         setDevices(result.devices)
         setSyncError(result.syncError ?? '')
         setLocalDeviceId(result.localDeviceId)
+        setLocalDevicePlatform(result.localDevicePlatform)
         setDeviceId((current) => current || result.deviceId)
         setListDeviceIds((current) => {
           const available = new Set([
@@ -1252,12 +1275,14 @@ export default function BrowserHistoryPage(): React.JSX.Element {
 
   const listDeviceOptions = useMemo(
     () => [
-      ...(localDeviceId ? [{ id: localDeviceId, name: 'Este dispositivo' }] : []),
+      ...(localDeviceId
+        ? [{ id: localDeviceId, name: 'Este dispositivo', platform: localDevicePlatform }]
+        : []),
       ...devices
         .filter((device) => device.id !== localDeviceId)
-        .map(({ id, name }) => ({ id, name }))
+        .map(({ id, name, platform }) => ({ id, name, platform }))
     ],
-    [devices, localDeviceId]
+    [devices, localDeviceId, localDevicePlatform]
   )
   const listOnlyLocalDevice =
     listDeviceIds.length === 1 && listDeviceIds[0] === localDeviceId
@@ -1410,6 +1435,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
                       }
                       type="checkbox"
                     />
+                    <DevicePlatformIcon platform={device.platform} />
                     <span className="truncate">{device.name}</span>
                   </label>
                 ))}

@@ -3,6 +3,7 @@ import type {
   BrowserHistoryAPI,
   BrowserActivityEvent,
   BrowserDevice,
+  BrowserDevicePlatform,
   BrowserHomeAPI,
   BrowserHomeShortcut,
   HomePresentationSettings,
@@ -23,6 +24,7 @@ const browserHistory: BrowserHistoryAPI = {
     ipcRenderer.invoke('history:get-timeline', deviceId) as Promise<{
       deviceId: string
       localDeviceId: string
+      localDevicePlatform: BrowserDevicePlatform
       events: BrowserActivityEvent[]
       devices: BrowserDevice[]
       interactionTrackingEnabled: boolean

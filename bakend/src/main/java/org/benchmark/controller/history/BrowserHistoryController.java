@@ -124,7 +124,7 @@ public class BrowserHistoryController {
         if (user.isEmpty()) return support.error(401, "Se requiere una sesión válida");
         @SuppressWarnings("unchecked")
         List<Object[]> rows = entityManager.createNativeQuery("""
-                SELECT installation_id, device_name, last_seen_at
+                SELECT installation_id, device_name, last_seen_at, platform
                 FROM user_devices
                 WHERE user_id = :userId AND revoked_at IS NULL AND history_sync_enabled = TRUE
                 ORDER BY last_seen_at DESC
@@ -134,7 +134,8 @@ public class BrowserHistoryController {
         List<Map<String, Object>> devices = rows.stream().map(row -> Map.<String, Object>of(
                 "id", row[0].toString(),
                 "name", row[1].toString(),
-                "lastSeenAt", row[2].toString())).toList();
+                "lastSeenAt", row[2].toString(),
+                "platform", row[3] == null ? "unknown" : row[3].toString())).toList();
         return Response.ok(Map.of("devices", devices)).build();
     }
 

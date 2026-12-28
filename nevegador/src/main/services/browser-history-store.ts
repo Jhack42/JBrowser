@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type {
   BrowserActivityEvent,
   BrowserActivityType,
+  BrowserDevicePlatform,
   BrowserHistoryItem
 } from '../../preload/types'
 
@@ -20,6 +21,7 @@ export interface BrowserHistoryVisit {
   sessionId?: string | null
   deviceId?: string
   deviceName?: string
+  devicePlatform?: BrowserDevicePlatform
   canDelete?: boolean
 }
 

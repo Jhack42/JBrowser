@@ -88,6 +88,7 @@ import {
   ElectronAuthService,
   type BrowserHistoryDeviceInfo,
   type BrowserHistorySyncEvent,
+  type BrowserTabGroupsSyncRequest,
   type RemoteHistoryEvent
 } from './services/electron-auth'
 
@@ -195,6 +196,8 @@ let browserHistoryNavigationSync: BrowserHistoryNavigationSyncStatus & { eventId
   state: 'not_detected'
 }
 let browserHistorySyncTask: Promise<void> | undefined
+let browserTabGroupsSyncTask: Promise<void> | undefined
+let browserHistoryDeviceRegistrationTask: Promise<void> | undefined
 let browserHistoryClearTask: Promise<void> | undefined
 let browserHistoryQuitting = false
 let activeBrowserHistorySession: WindowSession | undefined
@@ -229,7 +232,7 @@ function registerJBrowserProtocolClient(): void {
 
 function broadcastElectronAuthUpdate(update: ElectronAuthUpdate): void {
   if (update.user && electronAuthService && browserHistoryStore) {
-    void electronAuthService
+    const registrationTask = electronAuthService
       .registerHistoryDevice(
         getHistoryDeviceInfo(browserHistoryStore.getInstallationId()),
         browserHistoryStore.isInteractionTrackingEnabled()
@@ -237,13 +240,17 @@ function broadcastElectronAuthUpdate(update: ElectronAuthUpdate): void {
       .then(() => {
         browserHistorySyncError = undefined
         broadcastHistoryUpdated()
+        for (const browserSession of sessions.values()) {
+          synchronizeTabGroups(browserSession)
+        }
       })
-      .catch((error: unknown) => {
-        browserHistorySyncError =
-          error instanceof Error ? error.message : 'No se pudo asociar el dispositivo al historial.'
-        console.error('No se pudo asociar este dispositivo al historial de la cuenta:', error)
-        broadcastHistoryUpdated()
-      })
+    browserHistoryDeviceRegistrationTask = registrationTask
+    void registrationTask.catch((error: unknown) => {
+      browserHistorySyncError =
+        error instanceof Error ? error.message : 'No se pudo asociar el dispositivo al historial.'
+      console.error('No se pudo asociar este dispositivo al historial de la cuenta:', error)
+      broadcastHistoryUpdated()
+    })
   }
   for (const browserSession of sessions.values()) {
     for (const tab of browserSession.tabs.values()) {
@@ -1027,6 +1034,7 @@ function setActiveTab(session: WindowSession, tabId: string, recordActivation = 
       })
     }
   }
+  if (changed) synchronizeTabGroups(session)
 }
 
 function attachPlayerFullscreen(
@@ -1458,6 +1466,7 @@ function recordHistoryActivity(
       console.error('No se pudo sincronizar el historial:', error)
       broadcastHistoryUpdated()
     })
+    if (type === 'navigation') synchronizeTabGroups(browserSession)
     broadcastHistoryUpdated()
   } catch (error) {
     const message =
@@ -1475,6 +1484,77 @@ function recordHistoryActivity(
     }
     console.error('No se pudo registrar la actividad del historial:', error)
   }
+}
+
+function synchronizeTabGroups(browserSession: WindowSession): void {
+  const store = browserHistoryStore
+  const authService = electronAuthService
+  if (!store || !authService) return
+  try {
+    if (!authService.getUser()) return
+  } catch (error) {
+    browserHistorySyncError =
+      error instanceof Error ? error.message : 'No se pudo leer la sesión para sincronizar grupos.'
+    console.error('No se pudo leer la sesión para sincronizar grupos de pestañas:', error)
+    broadcastHistoryUpdated()
+    return
+  }
+
+  const previousTask = browserTabGroupsSyncTask ?? Promise.resolve()
+  const syncTask = previousTask
+    .catch(() => undefined)
+    .then(async () => {
+      if (browserHistoryDeviceRegistrationTask) {
+        await browserHistoryDeviceRegistrationTask.catch(() => undefined)
+      }
+      if (browserHistorySyncTask) await browserHistorySyncTask.catch(() => undefined)
+      if (!authService.getUser()) return
+
+      const snapshot: BrowserTabGroupsSyncRequest = {
+        installationId: store.getInstallationId(),
+        sessionId: browserSession.historySessionId,
+        windowId: browserSession.historyWindowId,
+        workspaceWindowId: browserSession.restoreId,
+        groups: browserSession.groups.map((group, sortOrder) => ({
+          id: group.id,
+          title: group.title,
+          color: group.color,
+          sortOrder,
+          collapsed: group.collapsed
+        })),
+        tabs: [...browserSession.tabs.values()].map((tab, sortOrder) => {
+          const contents = tab.view?.webContents
+          return {
+            id: tab.state.id,
+            groupId: tab.state.groupId ?? null,
+            url:
+              contents && !contents.isDestroyed()
+                ? contents.getURL() || tab.state.url
+                : tab.state.url,
+            title:
+              contents && !contents.isDestroyed()
+                ? contents.getTitle() || tab.state.title
+                : tab.state.title,
+            sortOrder,
+            active: tab.state.id === browserSession.activeTabId
+          }
+        })
+      }
+      const synced = await authService.syncTabGroups(snapshot)
+      if (!synced) throw new Error('No se pudieron guardar los grupos de pestañas en el servidor.')
+      browserHistorySyncError = undefined
+      broadcastHistoryUpdated()
+    })
+  const trackedTask = syncTask.finally(() => {
+    if (browserTabGroupsSyncTask === trackedTask) browserTabGroupsSyncTask = undefined
+  })
+  browserTabGroupsSyncTask = trackedTask
+  void trackedTask.catch((error: unknown) => {
+    browserHistorySyncError =
+      error instanceof Error ? error.message : 'No se pudieron sincronizar los grupos de pestañas.'
+    console.error('No se pudieron sincronizar los grupos de pestañas:', error)
+    broadcastHistoryUpdated()
+  })
 }
 
 function addTab(session: WindowSession, loadHomePage = true): BrowserTab {
@@ -1562,6 +1642,7 @@ function moveTabRecord(
   if (tab) sendTabState(session, tab)
   sendGroupsUpdated(session)
   persistSession(session)
+  synchronizeTabGroups(session)
   return getOrganization(session)
 }
 
@@ -1583,6 +1664,7 @@ async function closeTabRecord(session: WindowSession, tabId: string): Promise<vo
   session.groups = session.groups.filter((group) =>
     [...session.tabs.values()].some((item) => item.state.groupId === group.id)
   )
+  synchronizeTabGroups(session)
 }
 
 function resolveAddress(input: string, browserSession?: WindowSession): string {
@@ -2505,6 +2587,8 @@ function transferTabRecord(
   sendOrganizationUpdated(destination)
   persistSession(source)
   persistSession(destination)
+  synchronizeTabGroups(source)
+  synchronizeTabGroups(destination)
   if (sourceIsEmpty) source.window.close()
   return getOrganization(destination)
 }
@@ -2949,6 +3033,7 @@ function createWindow(
   } else {
     void window.loadFile(join(__dirname, '../renderer/index.html'))
   }
+  synchronizeTabGroups(session)
   return window
 }
 
@@ -3086,6 +3171,7 @@ ipcMain.handle(
     }
 
     const localDeviceId = getBrowserHistoryStore().getInstallationId()
+    const localDevicePlatform = getHistoryDeviceInfo(localDeviceId).platform
     const selectedDeviceIds = deviceIds.length ? deviceIds : [localDeviceId]
     const authService = electronAuthService
     const syncErrors: string[] = []
@@ -3122,6 +3208,7 @@ ipcMain.handle(
             ...visit,
             deviceId: localDeviceId,
             deviceName: 'Este dispositivo',
+            devicePlatform: localDevicePlatform,
             canDelete: true
           }))
         )
@@ -3139,6 +3226,7 @@ ipcMain.handle(
           ...visit,
           deviceId: localDeviceId,
           deviceName: 'Este dispositivo',
+          devicePlatform: localDevicePlatform,
           canDelete: true
         })),
         hasMore: localPage.hasMore,
@@ -3149,6 +3237,7 @@ ipcMain.handle(
     const mapRemoteEvents = (
       deviceId: string,
       deviceName: string,
+      devicePlatform: BrowserDevicePlatform,
       events: RemoteHistoryEvent[]
     ): BrowserHistoryVisit[] =>
       events.flatMap((activity): BrowserHistoryVisit[] => {
@@ -3177,6 +3266,7 @@ ipcMain.handle(
             sessionId: activity.sessionId,
             deviceId,
             deviceName,
+            devicePlatform,
             canDelete: false
           }
         ]
@@ -3211,7 +3301,7 @@ ipcMain.handle(
             syncErrors.push(`No se pudo cargar el historial de ${deviceName}.`)
             continue
           }
-          const deviceVisits = mapRemoteEvents(id, deviceName, events)
+          const deviceVisits = mapRemoteEvents(id, deviceName, device.platform, events)
           const navigationEvents = events.filter((activity) => activity.type === 'navigation')
           const eventTypes = events.reduce<Record<string, number>>((counts, activity) => {
             counts[activity.type] = (counts[activity.type] ?? 0) + 1
@@ -3851,6 +3941,7 @@ ipcMain.handle(
     if (updates.collapsed !== undefined) group.collapsed = updates.collapsed
     sendGroupsUpdated(session)
     persistSession(session)
+    synchronizeTabGroups(session)
     return getOrganization(session)
   }
 )
@@ -3869,6 +3960,7 @@ ipcMain.handle('browser:remove-tab-group', (event, groupId: string) => {
   session.groups = session.groups.filter((group) => group.id !== groupId)
   sendGroupsUpdated(session)
   persistSession(session)
+  synchronizeTabGroups(session)
   return getOrganization(session)
 })
 
@@ -3891,6 +3983,7 @@ ipcMain.handle('browser:reorder-tab-groups', (event, groupIds: string[]) => {
   session.groups = groupIds.map((id) => groups.get(id)!)
   sendGroupsUpdated(session)
   persistSession(session)
+  synchronizeTabGroups(session)
   return getOrganization(session)
 })
 
@@ -3918,6 +4011,7 @@ ipcMain.handle('browser:close-tab-group', async (event, groupId: string) => {
   }
   sendGroupsUpdated(session)
   persistSession(session)
+  synchronizeTabGroups(session)
   return getOrganization(session)
 })
 
@@ -4635,6 +4729,11 @@ app.on('before-quit', (event) => {
       } catch (error) {
         console.error('No se pudo sincronizar el cierre del navegador:', error)
       }
+      try {
+        await browserTabGroupsSyncTask
+      } catch (error) {
+        console.error('No se pudieron guardar los grupos de pestañas antes del cierre:', error)
+      }
       app.quit()
     })()
     return
@@ -4685,7 +4784,7 @@ app.whenReady().then(async () => {
   )
   try {
     if (electronAuthService.getUser()) {
-      void electronAuthService
+      const registrationTask = electronAuthService
         .registerHistoryDevice(
           getHistoryDeviceInfo(browserHistoryStore.getInstallationId()),
           browserHistoryStore.isInteractionTrackingEnabled()
@@ -4693,14 +4792,18 @@ app.whenReady().then(async () => {
         .then(() => {
           browserHistorySyncError = undefined
           broadcastHistoryUpdated()
+          for (const browserSession of sessions.values()) {
+            synchronizeTabGroups(browserSession)
+          }
         })
-        .catch((error: unknown) => {
-          browserHistorySyncError =
-            error instanceof Error
-              ? error.message
-              : 'No se pudo asociar el dispositivo al historial.'
-          console.error('No se pudo asociar el dispositivo al historial:', error)
-        })
+      browserHistoryDeviceRegistrationTask = registrationTask
+      void registrationTask.catch((error: unknown) => {
+        browserHistorySyncError =
+          error instanceof Error
+            ? error.message
+            : 'No se pudo asociar el dispositivo al historial.'
+        console.error('No se pudo asociar el dispositivo al historial:', error)
+      })
     }
   } catch (error) {
     browserHistorySyncError =

@@ -136,6 +136,7 @@ export interface BrowserHistoryVisit {
   sessionId?: string | null
   deviceId?: string
   deviceName?: string
+  devicePlatform?: BrowserDevicePlatform
   canDelete?: boolean
 }
 

@@ -6,7 +6,8 @@ import type {
   BrowserDevicePlatform,
   ElectronAuthUpdate,
   ElectronAuthUser,
-  ElectronRegistrationResult
+  ElectronRegistrationResult,
+  TabGroupColor
 } from '../../preload/types'
 
 const AUTH_API_ORIGIN = 'https://jbrowser.jakdev.com'
@@ -52,6 +53,28 @@ export interface BrowserHistorySyncEvent {
   navigationSource: 'manual' | 'automatic' | null
   occurredAt: string
   utcOffsetMinutes: number
+}
+
+export interface BrowserTabGroupsSyncRequest {
+  installationId: string
+  sessionId: string
+  windowId: string
+  workspaceWindowId: string
+  groups: Array<{
+    id: string
+    title: string
+    color: TabGroupColor
+    sortOrder: number
+    collapsed: boolean
+  }>
+  tabs: Array<{
+    id: string
+    groupId: string | null
+    url: string
+    title: string
+    sortOrder: number
+    active: boolean
+  }>
 }
 
 export interface RemoteHistoryDevice {
@@ -316,6 +339,15 @@ export class ElectronAuthService {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(event)
+    })
+    return response !== null
+  }
+
+  async syncTabGroups(snapshot: BrowserTabGroupsSyncRequest): Promise<boolean> {
+    const response = await this.authenticatedRequest('/api/electron/tabs/groups/sync', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(snapshot)
     })
     return response !== null
   }

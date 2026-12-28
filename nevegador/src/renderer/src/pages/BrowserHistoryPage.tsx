@@ -521,8 +521,13 @@ function HistoryVisitRow({
         <strong className="max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-medium text-[#e8eaf0] group-hover:underline">
           {visit.title || visit.url}
         </strong>
-        <span className="max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-[11px] text-[#a9adba]">
-          {visit.deviceName ? `${visit.domain} · ${visit.deviceName}` : visit.domain}
+        <span className="flex max-w-full min-w-0 items-center gap-1.5 text-[11px] text-[#a9adba]">
+          <span className="min-w-0 truncate">
+            {visit.deviceName ? `${visit.domain} · ${visit.deviceName}` : visit.domain}
+          </span>
+          {visit.deviceName && (
+            <DevicePlatformIcon platform={visit.devicePlatform ?? 'unknown'} />
+          )}
         </span>
       </button>
       <details className="group relative justify-self-end">

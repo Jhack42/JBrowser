@@ -34,6 +34,8 @@ import type {
   BrowserActivityEvent,
   BrowserActivityType,
   BrowserDevice,
+  BrowserHistoryDeviceStatus,
+  BrowserHistoryNavigationSyncStatus,
   BrowserHistoryQuery,
   BrowserHomeBackground,
   BrowserHomeShortcut,
@@ -77,7 +79,7 @@ import { importBrowserData, previewBrowserImport } from './services/browser-impo
 import { ExtensionManager } from './services/extensions/extension-manager'
 import { ExtensionPopupManager } from './services/extensions/extension-popup-manager'
 import { AdBlockerManager } from './services/adblock/ad-blocker-manager'
-import { BrowserHistoryStore } from './services/browser-history-store'
+import { BrowserHistoryStore, type BrowserHistoryVisit } from './services/browser-history-store'
 import { HomePresentationStore } from './services/home-presentation-store'
 import { PersistentYoutubePlaybackManager } from './services/persistent-youtube-playback'
 import { AutoUpdaterService } from './services/auto-updater'
@@ -188,6 +190,9 @@ let homePresentationStore: HomePresentationStore | undefined
 let autoUpdaterService: AutoUpdaterService | undefined
 let electronAuthService: ElectronAuthService | undefined
 let browserHistorySyncError: string | undefined
+let browserHistoryNavigationSync: BrowserHistoryNavigationSyncStatus & { eventId?: string } = {
+  state: 'not_detected'
+}
 let browserHistorySyncTask: Promise<void> | undefined
 let browserHistoryClearTask: Promise<void> | undefined
 let browserHistoryQuitting = false
@@ -1139,23 +1144,14 @@ function broadcastHomeBackground(background: BrowserHomeBackground): void {
   }
 }
 
-function recordHistoryVisit(
-  tab: TabRecord,
-  url: string,
-  navigationSource: 'manual' | 'automatic' = 'manual'
-): void {
-  if (
-    tab.restoringTimelineNavigation ||
-    tab.restoringTimelineUrl !== undefined ||
-    browserHistoryQuitting
-  )
-    return
+function recordLocalHistoryVisit(tab: TabRecord, url: string, notifyRenderer = true): boolean {
+  if (browserHistoryQuitting) return false
   const contents = tab.view?.webContents
   if (!contents || !isHttpUrl(url)) {
     tab.historyVisitId = undefined
     tab.historyEntryIndex = undefined
     tab.historyVisitUrl = undefined
-    return
+    return false
   }
   const normalizedUrl = normalizeNavigationUrl(url)
   const entryIndex = contents.navigationHistory.getActiveIndex()
@@ -1165,7 +1161,7 @@ function recordHistoryVisit(
     tab.historyEntryIndex === entryIndex &&
     tab.historyVisitUrl === normalizedUrl
   ) {
-    return
+    return false
   }
   const owner = [...sessions.values()].find((item) => item.tabs.get(tab.state.id) === tab)
   const id = getBrowserHistoryStore().addVisit({
@@ -1178,14 +1174,33 @@ function recordHistoryVisit(
   tab.historyVisitId = id
   tab.historyEntryIndex = entryIndex
   tab.historyVisitUrl = id ? normalizedUrl : undefined
-  if (id) {
-    if (owner)
-      recordHistoryActivity(owner, 'navigation', tab, {
-        url,
-        title: contents.getTitle() || url,
-        navigationSource
-      })
-    broadcastHistoryUpdated()
+  if (!id) return false
+  if (notifyRenderer) broadcastHistoryUpdated()
+  return true
+}
+
+function recordHistoryVisit(
+  tab: TabRecord,
+  url: string,
+  navigationSource: 'manual' | 'automatic' = 'manual'
+): void {
+  if (
+    browserHistoryQuitting ||
+    tab.restoringTimelineNavigation ||
+    tab.restoringTimelineUrl !== undefined
+  ) {
+    return
+  }
+  const recorded = recordLocalHistoryVisit(tab, url)
+  if (!recorded && !tab.historyVisitId) return
+  const contents = tab.view?.webContents
+  const owner = [...sessions.values()].find((item) => item.tabs.get(tab.state.id) === tab)
+  if (contents && owner) {
+    recordHistoryActivity(owner, 'navigation', tab, {
+      url,
+      title: contents.getTitle() || url,
+      navigationSource
+    })
   }
 }
 
@@ -1196,13 +1211,13 @@ function synchronizeHistoryEvent(event: BrowserActivityEvent): Promise<void> {
   const store = browserHistoryStore
   const authService = electronAuthService
   if (!store || !authService) {
-    browserHistorySyncError = 'No se pudo conectar con el servidor para guardar la actividad.'
-    return Promise.resolve()
+    return Promise.reject(
+      new Error('No se pudo conectar con el servidor para guardar la actividad.')
+    )
   }
   try {
     if (!authService.getUser()) {
-      browserHistorySyncError = 'Inicia sesión para guardar la línea de tiempo en el servidor.'
-      return Promise.resolve()
+      return Promise.reject(new Error('Inicia sesión para guardar la línea de tiempo en el servidor.'))
     }
   } catch (error) {
     return Promise.reject(error)
@@ -1247,6 +1262,17 @@ function synchronizeHistoryEvent(event: BrowserActivityEvent): Promise<void> {
       if (!synced) {
         throw new Error('Inicia sesión para guardar la línea de tiempo en el servidor.')
       }
+      if (
+        event.type === 'navigation' &&
+        browserHistoryNavigationSync?.eventId === event.id
+      ) {
+        browserHistoryNavigationSync = {
+          eventId: event.id,
+          state: 'saved',
+          occurredAt: event.occurredAt,
+          url: event.url ?? undefined
+        }
+      }
       browserHistorySyncError = undefined
       broadcastHistoryUpdated()
     })
@@ -1272,6 +1298,7 @@ async function clearRemoteHistory(store: BrowserHistoryStore): Promise<void> {
     }
     store.clear()
     browserHistorySyncError = undefined
+    browserHistoryNavigationSync = { state: 'not_detected' }
     broadcastHistoryUpdated()
   })()
   browserHistoryClearTask = clearTask
@@ -1402,14 +1429,49 @@ function recordHistoryActivity(
       ...(details.targetType ? { targetType: details.targetType } : {}),
       ...(type === 'page_interaction' ? {} : { interactionType: null, targetType: null })
     })
+    if (type === 'navigation') {
+      browserHistoryNavigationSync = {
+        eventId: activity.id,
+        state: 'pending',
+        occurredAt: activity.occurredAt,
+        url: activity.url ?? undefined
+      }
+    }
     void synchronizeHistoryEvent(activity).catch((error: unknown) => {
-      browserHistorySyncError =
+      const message =
         error instanceof Error ? error.message : 'No se pudo sincronizar un evento del historial.'
+      browserHistorySyncError =
+        message
+      if (
+        type === 'navigation' &&
+        browserHistoryNavigationSync?.eventId === activity.id
+      ) {
+        browserHistoryNavigationSync = {
+          eventId: activity.id,
+          state: 'error',
+          occurredAt: activity.occurredAt,
+          url: activity.url ?? undefined,
+          message
+        }
+      }
       console.error('No se pudo sincronizar el historial:', error)
       broadcastHistoryUpdated()
     })
     broadcastHistoryUpdated()
   } catch (error) {
+    const message =
+      error instanceof Error ? error.message : 'No se pudo registrar la actividad del historial.'
+    if (type === 'navigation') {
+      browserHistorySyncError = message
+      browserHistoryNavigationSync = {
+        eventId: randomUUID(),
+        state: 'error',
+        occurredAt: Date.now(),
+        url: details.url,
+        message
+      }
+      broadcastHistoryUpdated()
+    }
     console.error('No se pudo registrar la actividad del historial:', error)
   }
 }
@@ -2210,6 +2272,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
   })
   contents.on('did-stop-loading', () => {
     const owner = getOwner()
+    recordLocalHistoryVisit(tab, contents.getURL())
     if (tab.reloadingTimelineNavigation) {
       tab.reloadingTimelineNavigation = false
       tab.manualReloadPending = false
@@ -2254,10 +2317,11 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     }, 350)
   })
   contents.on('did-navigate', (_event, url) => {
-    if (tab.restoringTimelineNavigation || tab.restoringTimelineUrl !== undefined) return
+    if (tab.restoringTimelineNavigation || tab.restoringTimelineUrl !== undefined) {
+      recordLocalHistoryVisit(tab, url)
+      return
+    }
     const owner = getOwner()
-    const previousUrl = tab.state.url
-    const changedUrl = !sameNavigationUrl(previousUrl, url)
     updateTab(owner, tab, {
       url: isHomeUrl(url) ? HOME_URL : url,
       title: contents.getTitle() || tab.state.title,
@@ -2266,7 +2330,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     })
     const navigationSource = tab.timelineNavigationSource ?? 'manual'
     clearTimelineNavigationSource(tab)
-    if (changedUrl) recordHistoryVisit(tab, url, navigationSource)
+    recordHistoryVisit(tab, url, navigationSource)
     if (owner.activeTabId === tab.state.id) broadcastHomeTabPlaybackActivity(owner, url)
   })
   contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
@@ -2279,18 +2343,6 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
         !isHomeUrl(url) &&
         !isHistoryUrl(url) &&
         !sameNavigationUrl(previousUrl, url)
-      if (
-        tab.historyVisitId &&
-        tab.historyEntryIndex === entryIndex &&
-        isHttpUrl(url)
-      ) {
-        getBrowserHistoryStore().updateVisitUrl(
-          tab.historyVisitId,
-          url,
-          contents.getTitle() || tab.state.title
-        )
-        broadcastHistoryUpdated()
-      }
       tab.historyEntryIndex = entryIndex
       const owner = getOwner()
       updateTab(owner, tab, {
@@ -2299,6 +2351,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
         canGoForward: contents.navigationHistory.canGoForward()
       })
       if (changedUrl) {
+        recordLocalHistoryVisit(tab, url)
         tab.lastTimelineNavigationUrl = undefined
         const navigationSource = tab.timelineNavigationSource ?? 'automatic'
         clearTimelineNavigationSource(tab)
@@ -2311,10 +2364,17 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     }
   })
   contents.on('did-finish-load', () => {
-    if (tab.restoringTimelineNavigation) {
+    const restoringTimelineNavigation =
+      tab.restoringTimelineNavigation || tab.restoringTimelineUrl !== undefined
+    if (restoringTimelineNavigation) {
+      recordLocalHistoryVisit(tab, contents.getURL())
       tab.restoringTimelineNavigation = false
       tab.restoringTimelineUrl = undefined
+      return
     }
+    const navigationSource = tab.timelineNavigationSource ?? 'manual'
+    clearTimelineNavigationSource(tab)
+    recordHistoryVisit(tab, contents.getURL(), navigationSource)
   })
   contents.on('page-title-updated', (_event, title) => {
     if (!isCurrentView() || !title) return
@@ -2740,6 +2800,8 @@ async function navigate(session: WindowSession, tabId: string, input: string): P
   if (!tab) throw new Error('La pestaña ya no existe.')
 
   const url = resolveAddress(input, session)
+  tab.restoringTimelineNavigation = false
+  tab.restoringTimelineUrl = undefined
   markManualTimelineNavigation(tab)
   if (tab.view?.webContents.isDestroyed()) tab.view = undefined
   const view = tab.view ?? createView(session, tab)
@@ -2751,6 +2813,9 @@ async function navigate(session: WindowSession, tabId: string, input: string): P
 
   try {
     await view.webContents.loadURL(url)
+    const navigationSource = tab.timelineNavigationSource ?? 'manual'
+    clearTimelineNavigationSource(tab)
+    recordHistoryVisit(tab, view.webContents.getURL(), navigationSource)
   } catch (error) {
     updateTab(session, tab, { loading: false })
     throw error
@@ -2994,22 +3059,198 @@ ipcMain.handle('home:set-background', (event, background: BrowserHomeBackground)
 
 ipcMain.handle('browser:get-downloads', (event) => getSession(event.sender.id).downloads)
 
-ipcMain.handle('history:get-page', (event, query: BrowserHistoryQuery) => {
-  getHistoryOwner(event.sender)
-  if (
-    !query ||
-    typeof query.query !== 'string' ||
-    query.query.length > 200 ||
-    !Number.isSafeInteger(query.offset) ||
-    query.offset < 0 ||
-    !Number.isSafeInteger(query.limit) ||
-    query.limit < 1 ||
-    query.limit > 100
-  ) {
-    throw new Error('La búsqueda del historial no es válida.')
+ipcMain.handle(
+  'history:get-list-page',
+  async (event, query: BrowserHistoryQuery, deviceIds: string[]) => {
+    getHistoryOwner(event.sender)
+    if (
+      !query ||
+      typeof query.query !== 'string' ||
+      query.query.length > 200 ||
+      !Number.isSafeInteger(query.offset) ||
+      query.offset < 0 ||
+      !Number.isSafeInteger(query.limit) ||
+      query.limit < 1 ||
+      query.limit > 100 ||
+      !Array.isArray(deviceIds) ||
+      deviceIds.length > 2 ||
+      deviceIds.some(
+        (id) =>
+          typeof id !== 'string' ||
+          !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
+      ) ||
+      new Set(deviceIds).size !== deviceIds.length
+    ) {
+      throw new Error('La consulta del historial por dispositivo no es válida.')
+    }
+
+    const localDeviceId = getBrowserHistoryStore().getInstallationId()
+    const selectedDeviceIds = deviceIds.length ? deviceIds : [localDeviceId]
+    const authService = electronAuthService
+    const syncErrors: string[] = []
+    const visits: BrowserHistoryVisit[] = []
+    const deviceStatuses: BrowserHistoryDeviceStatus[] = []
+    const normalizedQuery = query.query.trim().toLocaleLowerCase()
+    const localOnly = selectedDeviceIds.length === 1 && selectedDeviceIds[0] === localDeviceId
+    if (localOnly) {
+      for (const browserSession of sessions.values()) {
+        for (const tab of browserSession.tabs.values()) {
+          const contents = tab.view?.webContents
+          if (!contents || contents.isDestroyed() || contents.isLoading()) continue
+          recordLocalHistoryVisit(tab, contents.getURL(), false)
+        }
+      }
+    }
+    const localPage = localOnly
+      ? getBrowserHistoryStore().getPage(query.query, query.offset, query.limit)
+      : undefined
+    if (localPage) {
+      return {
+        visits: localPage.visits.map((visit) => ({
+          ...visit,
+          deviceId: localDeviceId,
+          deviceName: 'Este dispositivo',
+          canDelete: true
+        })),
+        hasMore: localPage.hasMore,
+        checkedAt: Date.now(),
+        deviceStatuses
+      }
+    }
+    const mapRemoteEvents = (
+      deviceId: string,
+      deviceName: string,
+      events: RemoteHistoryEvent[]
+    ): BrowserHistoryVisit[] =>
+      events.flatMap((activity): BrowserHistoryVisit[] => {
+        if (activity.type !== 'navigation' || !activity.url || !isHttpUrl(activity.url)) return []
+        const url = new URL(activity.url)
+        const domain = url.hostname.toLowerCase()
+        const title = activity.title?.trim() || activity.url
+        if (
+          normalizedQuery &&
+          !`${title}\n${activity.url}\n${domain}`.toLocaleLowerCase().includes(normalizedQuery)
+        ) {
+          return []
+        }
+        const occurredAt = Date.parse(activity.occurredAt)
+        if (!Number.isFinite(occurredAt)) return []
+        return [
+          {
+            id: `${deviceId}:${activity.id}`,
+            title,
+            url: activity.url,
+            domain,
+            faviconUrl: null,
+            faviconFallbackUrl: new URL('/favicon.ico', activity.url).href,
+            visitedAt: occurredAt,
+            tabId: activity.tabId,
+            sessionId: activity.sessionId,
+            deviceId,
+            deviceName,
+            canDelete: false
+          }
+        ]
+      })
+
+    let remoteDevices: Awaited<ReturnType<ElectronAuthService['getHistoryDevices']>> = null
+    if (!authService) {
+      syncErrors.push('Inicia sesión para cargar el historial directamente desde el servidor.')
+    } else if (selectedDeviceIds.some((id) => id !== localDeviceId)) {
+      try {
+        remoteDevices = await authService.getHistoryDevices()
+        if (!remoteDevices) syncErrors.push('No se pudieron cargar los dispositivos de tu cuenta.')
+      } catch (cause) {
+        syncErrors.push(
+          cause instanceof Error ? cause.message : 'No se pudieron cargar los dispositivos de tu cuenta.'
+        )
+      }
+    }
+
+    if (authService) {
+      for (const id of selectedDeviceIds) {
+        const device = id === localDeviceId ? undefined : remoteDevices?.find((item) => item.id === id)
+        if (id !== localDeviceId && !device) {
+          if (remoteDevices) {
+            syncErrors.push('Uno de los dispositivos seleccionados ya no está disponible.')
+          }
+          continue
+        }
+        const deviceName = device?.name ?? 'Este dispositivo'
+        try {
+          const events = await authService.getHistoryTimeline(id)
+          if (!events) {
+            syncErrors.push(`No se pudo cargar el historial de ${deviceName}.`)
+            continue
+          }
+          if (
+            id === localDeviceId &&
+            browserHistoryNavigationSync.state === 'saved' &&
+            events.some(
+              (activity) =>
+                activity.id === browserHistoryNavigationSync.eventId &&
+                activity.type === 'navigation'
+            )
+          ) {
+            browserHistoryNavigationSync = {
+              eventId: browserHistoryNavigationSync.eventId,
+              state: 'verified',
+              occurredAt: browserHistoryNavigationSync.occurredAt,
+              url: browserHistoryNavigationSync.url
+            }
+          }
+          const deviceVisits = mapRemoteEvents(id, deviceName, events)
+          const navigationEvents = events.filter((activity) => activity.type === 'navigation')
+          const eventTypes = events.reduce<Record<string, number>>((counts, activity) => {
+            counts[activity.type] = (counts[activity.type] ?? 0) + 1
+            return counts
+          }, {})
+          deviceStatuses.push({
+            deviceId: id,
+            deviceName,
+            eventCount: events.length,
+            eventTypes,
+            navigationEventCount: navigationEvents.length,
+            navigationCount: navigationEvents.filter(
+              (activity) =>
+                !!activity.url &&
+                isHttpUrl(activity.url) &&
+                Number.isFinite(Date.parse(activity.occurredAt))
+            ).length,
+            matchingVisitCount: deviceVisits.length
+          })
+          visits.push(...deviceVisits)
+        } catch (cause) {
+          syncErrors.push(
+            cause instanceof Error ? cause.message : `No se pudo cargar el historial de ${deviceName}.`
+          )
+        }
+      }
+    }
+
+    visits.sort((left, right) => right.visitedAt - left.visitedAt || right.id.localeCompare(left.id))
+    const end = query.offset + query.limit
+    if (browserHistorySyncError) syncErrors.push(browserHistorySyncError)
+    const navigationSyncStatus = selectedDeviceIds.includes(localDeviceId)
+      ? {
+            state: browserHistoryNavigationSync.state,
+            occurredAt: browserHistoryNavigationSync.occurredAt,
+            url: browserHistoryNavigationSync.url,
+            ...(browserHistoryNavigationSync.message
+              ? { message: browserHistoryNavigationSync.message }
+              : {})
+          }
+      : undefined
+    return {
+      visits: visits.slice(query.offset, end),
+      hasMore: visits.length > end,
+      checkedAt: Date.now(),
+      deviceStatuses,
+      ...(navigationSyncStatus ? { navigationSyncStatus } : {}),
+      ...(syncErrors.length ? { syncError: [...new Set(syncErrors)].join(' ') } : {})
+    }
   }
-  return getBrowserHistoryStore().getPage(query.query, query.offset, query.limit)
-})
+)
 
 ipcMain.handle('history:get-timeline', async (event, deviceId?: string) => {
   getHistoryOwner(event.sender)

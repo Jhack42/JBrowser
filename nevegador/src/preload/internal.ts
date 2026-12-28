@@ -18,7 +18,7 @@ document.addEventListener('fullscreenchange', () => {
 })
 
 const browserHistory: BrowserHistoryAPI = {
-  getPage: (query) => ipcRenderer.invoke('history:get-page', query),
+  getListPage: (query, deviceIds) => ipcRenderer.invoke('history:get-list-page', query, deviceIds),
   getTimeline: (deviceId) =>
     ipcRenderer.invoke('history:get-timeline', deviceId) as Promise<{
       deviceId: string

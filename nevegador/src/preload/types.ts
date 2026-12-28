@@ -134,6 +134,9 @@ export interface BrowserHistoryVisit {
   visitedAt: number
   tabId?: string | null
   sessionId?: string | null
+  deviceId?: string
+  deviceName?: string
+  canDelete?: boolean
 }
 
 export type BrowserActivityType =
@@ -186,6 +189,27 @@ export interface BrowserDevice {
 export interface BrowserHistoryPage {
   visits: BrowserHistoryVisit[]
   hasMore: boolean
+  checkedAt: number
+  deviceStatuses: BrowserHistoryDeviceStatus[]
+  navigationSyncStatus?: BrowserHistoryNavigationSyncStatus
+  syncError?: string
+}
+
+export interface BrowserHistoryDeviceStatus {
+  deviceId: string
+  deviceName: string
+  eventCount: number
+  eventTypes: Record<string, number>
+  navigationEventCount: number
+  navigationCount: number
+  matchingVisitCount: number
+}
+
+export interface BrowserHistoryNavigationSyncStatus {
+  state: 'not_detected' | 'pending' | 'saved' | 'verified' | 'error'
+  occurredAt?: number
+  url?: string
+  message?: string
 }
 
 export interface BrowserHistoryQuery {
@@ -195,7 +219,7 @@ export interface BrowserHistoryQuery {
 }
 
 export interface BrowserHistoryAPI {
-  getPage: (query: BrowserHistoryQuery) => Promise<BrowserHistoryPage>
+  getListPage: (query: BrowserHistoryQuery, deviceIds: string[]) => Promise<BrowserHistoryPage>
   getTimeline: (deviceId?: string) => Promise<{
     deviceId: string
     localDeviceId: string

@@ -18,6 +18,9 @@ export interface BrowserHistoryVisit {
   visitedAt: number
   tabId?: string | null
   sessionId?: string | null
+  deviceId?: string
+  deviceName?: string
+  canDelete?: boolean
 }
 
 export interface BrowserHistoryPage {

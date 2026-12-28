@@ -13,10 +13,21 @@ import {
   type NodeProps
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { Activity, Copy, ExternalLink, Globe2, MoreVertical, Search, Trash2 } from 'lucide-react'
+import {
+  Activity,
+  Copy,
+  ExternalLink,
+  Globe2,
+  MoreVertical,
+  RefreshCw,
+  Search,
+  Trash2
+} from 'lucide-react'
 import type {
   BrowserActivityEvent,
   BrowserDevice,
+  BrowserHistoryDeviceStatus,
+  BrowserHistoryNavigationSyncStatus,
   BrowserHistoryVisit
 } from '../../../preload/types'
 
@@ -30,6 +41,15 @@ interface VisitGroup {
 
 function localDayNumber(date: Date): number {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+}
+
+function getNavigationDomain(url?: string): string | undefined {
+  if (!url) return undefined
+  try {
+    return new URL(url).hostname
+  } catch {
+    return undefined
+  }
 }
 
 function getActivityLabel(event: BrowserActivityEvent): string {
@@ -463,8 +483,10 @@ function HistoryVisitRow({
         <input
           aria-label={`Seleccionar ${visit.title}`}
           checked={selected}
-          className="m-0 h-4 w-4 cursor-pointer accent-[#8ab4f8]"
+          className="m-0 h-4 w-4 cursor-pointer accent-[#8ab4f8] disabled:cursor-not-allowed disabled:opacity-40"
+          disabled={visit.canDelete === false}
           onChange={(event) => onSelect(visit.id, event.currentTarget.checked)}
+          title={visit.canDelete === false ? 'El historial remoto no se puede eliminar desde aquí.' : undefined}
           type="checkbox"
         />
       </label>
@@ -490,7 +512,7 @@ function HistoryVisitRow({
           {visit.title || visit.url}
         </strong>
         <span className="max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-[11px] text-[#a9adba]">
-          {visit.domain}
+          {visit.deviceName ? `${visit.domain} · ${visit.deviceName}` : visit.domain}
         </span>
       </button>
       <details className="group relative justify-self-end">
@@ -518,14 +540,16 @@ function HistoryVisitRow({
             <Copy size={15} />
             Copiar enlace
           </button>
-          <button
-            className="flex w-full items-center gap-[9px] rounded-md border-0 bg-transparent px-2.5 py-[9px] text-left text-xs text-[#ff9a9a] hover:bg-[#383c47]"
-            onClick={() => onDelete(visit.id)}
-            type="button"
-          >
-            <Trash2 size={15} />
-            Quitar del historial
-          </button>
+          {visit.canDelete !== false && (
+            <button
+              className="flex w-full items-center gap-[9px] rounded-md border-0 bg-transparent px-2.5 py-[9px] text-left text-xs text-[#ff9a9a] hover:bg-[#383c47]"
+              onClick={() => onDelete(visit.id)}
+              type="button"
+            >
+              <Trash2 size={15} />
+              Quitar del historial
+            </button>
+          )}
         </div>
       </details>
     </article>
@@ -548,12 +572,25 @@ export default function BrowserHistoryPage(): React.JSX.Element {
   const [timelineEvents, setTimelineEvents] = useState<BrowserActivityEvent[]>([])
   const [devices, setDevices] = useState<BrowserDevice[]>([])
   const [deviceId, setDeviceId] = useState('')
+  const [localDeviceId, setLocalDeviceId] = useState('')
+  const [listDeviceIds, setListDeviceIds] = useState<string[]>([])
+  const [listDeviceStatuses, setListDeviceStatuses] = useState<BrowserHistoryDeviceStatus[]>([])
+  const [listNavigationSyncStatus, setListNavigationSyncStatus] =
+    useState<BrowserHistoryNavigationSyncStatus | null>(null)
+  const [listCheckedAt, setListCheckedAt] = useState<number | null>(null)
+  const [listRefreshVersion, setListRefreshVersion] = useState(0)
   const [syncError, setSyncError] = useState('')
 
   const refresh = useCallback(() => {
     setOffset(0)
     setLoading(true)
     setRefreshVersion((version) => version + 1)
+  }, [])
+
+  const refreshList = useCallback(() => {
+    setOffset(0)
+    setLoading(true)
+    setListRefreshVersion((version) => version + 1)
   }, [])
 
   useEffect(() => {
@@ -567,15 +604,23 @@ export default function BrowserHistoryPage(): React.JSX.Element {
   useEffect(() => {
     let cancelled = false
     void window.browserHistory
-      .getPage({ query, offset, limit: pageSize })
+      .getListPage({ query, offset, limit: pageSize }, listDeviceIds)
       .then((page) => {
         if (cancelled) return
-        setError('')
+        setError(page.syncError ?? '')
+        setListDeviceStatuses(page.deviceStatuses)
+        setListNavigationSyncStatus(page.navigationSyncStatus ?? null)
+        setListCheckedAt(page.checkedAt)
         setVisits((current) => (offset === 0 ? page.visits : [...current, ...page.visits]))
         setHasMore(page.hasMore)
       })
       .catch((cause: unknown) => {
         if (cancelled) return
+        setVisits([])
+        setHasMore(false)
+        setListDeviceStatuses([])
+        setListNavigationSyncStatus(null)
+        setListCheckedAt(null)
         setError(cause instanceof Error ? cause.message : 'No se pudo cargar el historial.')
       })
       .finally(() => {
@@ -584,7 +629,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [offset, query, refreshVersion])
+  }, [listDeviceIds, listRefreshVersion, offset, query, refreshVersion])
 
   useEffect(
     () =>
@@ -603,7 +648,16 @@ export default function BrowserHistoryPage(): React.JSX.Element {
         setTimelineEvents(result.events)
         setDevices(result.devices)
         setSyncError(result.syncError ?? '')
+        setLocalDeviceId(result.localDeviceId)
         setDeviceId((current) => current || result.deviceId)
+        setListDeviceIds((current) => {
+          const available = new Set([
+            result.localDeviceId,
+            ...result.devices.map((device) => device.id)
+          ])
+          const selected = current.filter((id) => available.has(id))
+          return selected.length ? selected : [result.localDeviceId]
+        })
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
@@ -1188,6 +1242,42 @@ export default function BrowserHistoryPage(): React.JSX.Element {
     })
   }
 
+  const toggleListDevice = (id: string, checked: boolean): void => {
+    let next: string[]
+    if (checked) {
+      if (listDeviceIds.includes(id)) return
+      if (listDeviceIds.length >= 2) {
+        setNotice('Puedes combinar como máximo dos dispositivos.')
+        return
+      }
+      next = [...listDeviceIds, id]
+    } else {
+      next = listDeviceIds.filter((selectedId) => selectedId !== id)
+    }
+    setNotice('')
+    setSelectedIds(new Set())
+    setVisits([])
+    setListDeviceStatuses([])
+    setListNavigationSyncStatus(null)
+    setListCheckedAt(null)
+    setOffset(0)
+    setLoading(true)
+    setListDeviceIds(next.length ? next : localDeviceId ? [localDeviceId] : [])
+  }
+
+  const listDeviceOptions = useMemo(
+    () => [
+      ...(localDeviceId ? [{ id: localDeviceId, name: 'Este dispositivo' }] : []),
+      ...devices
+        .filter((device) => device.id !== localDeviceId)
+        .map(({ id, name }) => ({ id, name }))
+    ],
+    [devices, localDeviceId]
+  )
+  const listOnlyLocalDevice =
+    listDeviceIds.length === 1 && listDeviceIds[0] === localDeviceId
+  const hasRemoteListDevice = listDeviceIds.some((id) => id !== localDeviceId)
+
   const deleteVisits = async (ids: string[]): Promise<void> => {
     try {
       await window.browserHistory.deleteVisits(ids)
@@ -1298,7 +1388,13 @@ export default function BrowserHistoryPage(): React.JSX.Element {
             )}
             <button
               className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg border border-[#393d47] bg-[#20232a] px-2.5 text-[11px] text-[#e3e5eb] hover:bg-[#2b2e37]"
+              disabled={viewMode === 'list' && hasRemoteListDevice}
               onClick={clearHistory}
+              title={
+                viewMode === 'list' && hasRemoteListDevice
+                  ? 'Borra el historial de este dispositivo; cambia la selección a este dispositivo para usar esta acción.'
+                  : undefined
+              }
               type="button"
             >
               <Trash2 size={14} />
@@ -1306,6 +1402,102 @@ export default function BrowserHistoryPage(): React.JSX.Element {
             </button>
           </div>
         </div>
+
+        {viewMode === 'list' && (
+          <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-[#292c34] bg-[#191b21] px-3 py-2 text-[11px] text-[#c7cad3]">
+            <span>Mezclar historial de hasta dos dispositivos:</span>
+            <details className="relative">
+              <summary className="cursor-pointer rounded-md border border-[#393d47] bg-[#20232a] px-2.5 py-1.5 text-white">
+                Dispositivos ({listDeviceIds.length}/2)
+              </summary>
+              <div className="absolute left-0 top-8 z-[4] min-w-[220px] rounded-lg border border-[#393d47] bg-[#20232a] p-2 shadow-xl">
+                {listDeviceOptions.map((device) => (
+                  <label
+                    className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 hover:bg-[#2b2e37]"
+                    key={device.id}
+                  >
+                    <input
+                      checked={listDeviceIds.includes(device.id)}
+                      className="h-4 w-4 accent-[#8ab4f8]"
+                      onChange={(event) =>
+                        toggleListDevice(device.id, event.currentTarget.checked)
+                      }
+                      type="checkbox"
+                    />
+                    <span className="truncate">{device.name}</span>
+                  </label>
+                ))}
+                {listDeviceOptions.length === 0 && (
+                  <p className="px-2 py-2 text-[#a9adba]">No hay dispositivos vinculados.</p>
+                )}
+              </div>
+            </details>
+            <button
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#393d47] bg-[#20232a] px-2.5 py-1.5 text-white hover:bg-[#2b2e37] disabled:cursor-wait disabled:opacity-60"
+              disabled={loading}
+              onClick={refreshList}
+              type="button"
+            >
+              <RefreshCw className={loading ? 'animate-spin' : ''} size={13} />
+              Actualizar
+            </button>
+            <div aria-live="polite" className="min-w-0 flex-1 text-[#a9adba]" role="status">
+              {loading ? (
+                <span>
+                  {listOnlyLocalDevice
+                    ? 'Cargando historial local…'
+                    : 'Consultando directamente el servidor…'}
+                </span>
+              ) : listOnlyLocalDevice ? (
+                <span>Historial local: URLs cargadas y fecha de visita.</span>
+              ) : listCheckedAt !== null ? (
+                <span>
+                  Verificado {new Date(listCheckedAt).toLocaleTimeString()}:{' '}
+                  {listDeviceStatuses.length
+                    ? listDeviceStatuses.map((status) => (
+                        <span key={status.deviceId}>
+                          {status.deviceName}: {status.eventCount} eventos recibidos,{' '}
+                          tipos [{Object.entries(status.eventTypes)
+                            .map(([type, count]) => `${type}: ${count}`)
+                            .join(', ') || 'ninguno'}],{' '}
+                          {status.navigationEventCount} eventos navigation,{' '}
+                          {status.navigationCount} navegaciones válidas,{' '}
+                          {status.matchingVisitCount} visitas que coinciden con la búsqueda.{' '}
+                        </span>
+                      ))
+                    : 'El servidor no devolvió datos para los dispositivos seleccionados.'}
+                </span>
+              ) : (
+                <span>Aún no se pudo verificar el historial del servidor.</span>
+              )}
+            </div>
+            {listNavigationSyncStatus &&
+              listDeviceIds.includes(localDeviceId) &&
+              !listOnlyLocalDevice && (
+              <p
+                className={`w-full ${
+                  listNavigationSyncStatus.state === 'error'
+                    ? 'text-[#ff9a9a]'
+                    : listNavigationSyncStatus.state === 'pending' ||
+                        listNavigationSyncStatus.state === 'saved'
+                      ? 'text-[#ffcf8a]'
+                      : 'text-[#a8c7fa]'
+                }`}
+                role={listNavigationSyncStatus.state === 'error' ? 'alert' : 'status'}
+              >
+                {listNavigationSyncStatus.state === 'not_detected'
+                  ? 'No se ha detectado una navegación local desde que se inició el navegador.'
+                  : listNavigationSyncStatus.state === 'pending'
+                    ? `Navegación detectada localmente${getNavigationDomain(listNavigationSyncStatus.url) ? ` (${getNavigationDomain(listNavigationSyncStatus.url)})` : ''}; enviando al servidor…`
+                    : listNavigationSyncStatus.state === 'error'
+                      ? `Navegación detectada localmente, pero no se pudo guardar: ${listNavigationSyncStatus.message ?? 'Error desconocido.'}`
+                      : listNavigationSyncStatus.state === 'saved'
+                        ? `El servidor aceptó el envío${getNavigationDomain(listNavigationSyncStatus.url) ? ` de ${getNavigationDomain(listNavigationSyncStatus.url)}` : ''}, pero la consulta aún no encuentra ese evento.`
+                        : `Navegación detectada localmente y verificada en la base de datos del servidor a las ${listNavigationSyncStatus.occurredAt ? new Date(listNavigationSyncStatus.occurredAt).toLocaleTimeString() : 'ahora'}.`}
+              </p>
+            )}
+          </div>
+        )}
 
         {error && (
           <p className="mb-[14px] text-xs text-[#ff9a9a]" role="alert">
@@ -1481,7 +1673,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
           </div>
         )}
 
-        {!loading && viewMode === 'list' && visits.length === 0 && (
+        {!loading && !error && viewMode === 'list' && visits.length === 0 && (
           <div className="flex min-h-[220px] flex-col items-center justify-center gap-3 text-sm text-[#a9adba]">
             <Globe2 className="h-[30px] w-[30px]" size={30} />
             <p className="text-center">

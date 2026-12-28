@@ -400,7 +400,7 @@ export class ExtensionPopupManager {
     this.closeTabGroupMenu(parent)
     this.closeTabContextMenu(parent)
 
-    const bounds = this.getTabGroupMenuBounds(parent, point, 280, 480)
+    const bounds = this.getTabGroupMenuBounds(parent, point, 280, 580)
     const menuWindow = new BrowserWindow({
       parent,
       show: false,

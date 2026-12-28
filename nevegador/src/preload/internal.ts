@@ -46,6 +46,14 @@ const browserHistory: BrowserHistoryAPI = {
 
 const browserHome: BrowserHomeAPI = {
   navigate: (input) => ipcRenderer.invoke('home:navigate', input),
+  getSavedTabGroups: () => ipcRenderer.invoke('home:get-saved-tab-groups'),
+  openSavedTabGroup: (groupId) => ipcRenderer.invoke('home:open-saved-tab-group', groupId),
+  deleteSavedTabGroup: (groupId) => ipcRenderer.invoke('home:delete-saved-tab-group', groupId),
+  onSavedTabGroupsUpdated: (callback) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('home:saved-tab-groups-updated', listener)
+    return () => ipcRenderer.removeListener('home:saved-tab-groups-updated', listener)
+  },
   getAuthUser: () => ipcRenderer.invoke('home:auth:get-user'),
   signIn: (email, password) => ipcRenderer.invoke('home:auth:sign-in', email, password),
   register: (username, email, password, terms) =>

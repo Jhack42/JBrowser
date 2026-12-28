@@ -3,8 +3,11 @@ package org.benchmark.controller.negocio;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
@@ -12,8 +15,10 @@ import org.benchmark.auth.AuthService;
 import org.benchmark.auth.UserAccount;
 import org.benchmark.controller.login.AuthControllerSupport;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -34,12 +39,126 @@ public class PestañasController {
     @Inject
     AuthControllerSupport support;
 
+    @GET
+    @Path("/groups/saved")
+    @Transactional
+    public Response getSavedGroups(@Context HttpHeaders headers) {
+        Optional<UserAccount> user = auth.currentUser(support.bearerToken(headers));
+        if (user.isEmpty()) return support.error(401, "Se requiere una sesión válida");
+        List<?> workspaceIds = entityManager.createNativeQuery("""
+                SELECT id FROM user_browser_workspaces
+                WHERE user_id = :userId
+                ORDER BY is_default DESC, sort_order, created_at
+                LIMIT 1
+                """)
+                .setParameter("userId", user.get().id)
+                .getResultList();
+        if (workspaceIds.isEmpty()) {
+            return Response.ok(Map.of("success", true, "groups", List.of())).build();
+        }
+        UUID workspaceId = (UUID) workspaceIds.get(0);
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = entityManager.createNativeQuery("""
+                SELECT group_row.id, group_row.name, group_row.color, group_row.sort_order,
+                       group_row.is_collapsed, saved_tab.id, saved_tab.url,
+                       COALESCE(saved_tab.title, saved_tab.url), saved_tab.sort_order
+                FROM user_tab_groups group_row
+                JOIN user_workspace_tabs saved_tab
+                  ON saved_tab.group_id = group_row.id
+                 AND saved_tab.workspace_id = group_row.workspace_id
+                 AND saved_tab.user_id = group_row.user_id
+                WHERE group_row.user_id = :userId
+                  AND group_row.workspace_id = :workspaceId
+                  AND group_row.is_saved = TRUE
+                ORDER BY group_row.sort_order, saved_tab.sort_order
+                """)
+                .setParameter("userId", user.get().id)
+                .setParameter("workspaceId", workspaceId)
+                .getResultList();
+
+        Map<UUID, SavedGroupBuilder> groups = new LinkedHashMap<>();
+        for (Object[] row : rows) {
+            UUID groupId = (UUID) row[0];
+            SavedGroupBuilder group = groups.computeIfAbsent(groupId, ignored ->
+                    new SavedGroupBuilder(
+                            groupId,
+                            (String) row[1],
+                            (String) row[2],
+                            ((Number) row[3]).intValue(),
+                            (Boolean) row[4]));
+            group.tabs.add(new SavedTabResponse(
+                    row[5].toString(),
+                    (String) row[6],
+                    (String) row[7],
+                    ((Number) row[8]).intValue()));
+        }
+        return Response.ok(Map.of(
+                "success", true,
+                "groups", groups.values().stream().map(SavedGroupBuilder::toResponse).toList()))
+                .build();
+    }
+
+    @DELETE
+    @Path("/groups/saved/{groupId}")
+    @Transactional
+    public Response deleteSavedGroup(
+            @Context HttpHeaders headers, @PathParam("groupId") String groupIdValue) {
+        Optional<UserAccount> user = auth.currentUser(support.bearerToken(headers));
+        if (user.isEmpty()) return support.error(401, "Se requiere una sesión válida");
+        UUID groupId = parseUuid(groupIdValue);
+        if (groupId == null) return support.error(400, "El identificador del grupo no es válido");
+
+        List<?> workspaceIds = entityManager.createNativeQuery("""
+                SELECT id FROM user_browser_workspaces
+                WHERE user_id = :userId
+                ORDER BY is_default DESC, sort_order, created_at
+                LIMIT 1
+                """)
+                .setParameter("userId", user.get().id)
+                .getResultList();
+        if (workspaceIds.isEmpty()) return support.error(404, "El grupo guardado no existe");
+        UUID workspaceId = (UUID) workspaceIds.get(0);
+        Number savedGroupCount = (Number) entityManager.createNativeQuery("""
+                SELECT COUNT(*) FROM user_tab_groups
+                WHERE id = :groupId AND user_id = :userId
+                  AND workspace_id = :workspaceId AND is_saved = TRUE
+                """)
+                .setParameter("groupId", groupId)
+                .setParameter("userId", user.get().id)
+                .setParameter("workspaceId", workspaceId)
+                .getSingleResult();
+        if (savedGroupCount.longValue() != 1) {
+            return support.error(404, "El grupo guardado no existe");
+        }
+
+        entityManager.createNativeQuery("""
+                DELETE FROM user_workspace_tabs
+                WHERE group_id = :groupId AND user_id = :userId
+                  AND workspace_id = :workspaceId
+                """)
+                .setParameter("groupId", groupId)
+                .setParameter("userId", user.get().id)
+                .setParameter("workspaceId", workspaceId)
+                .executeUpdate();
+        entityManager.createNativeQuery("""
+                DELETE FROM user_tab_groups
+                WHERE id = :groupId AND user_id = :userId
+                  AND workspace_id = :workspaceId AND is_saved = TRUE
+                """)
+                .setParameter("groupId", groupId)
+                .setParameter("userId", user.get().id)
+                .setParameter("workspaceId", workspaceId)
+                .executeUpdate();
+        return Response.ok(Map.of("success", true)).build();
+    }
+
     public record GroupRequest(
             String id,
             String title,
             String color,
             Integer sortOrder,
-            Boolean collapsed) {
+            Boolean collapsed,
+            Boolean saved) {
     }
 
     public record TabRequest(
@@ -48,7 +167,8 @@ public class PestañasController {
             String url,
             String title,
             Integer sortOrder,
-            Boolean active) {
+            Boolean active,
+            Boolean closed) {
     }
 
     public record GroupSyncRequest(
@@ -58,6 +178,41 @@ public class PestañasController {
             String workspaceWindowId,
             List<GroupRequest> groups,
             List<TabRequest> tabs) {
+    }
+
+    public record SavedTabResponse(String id, String url, String title, int sortOrder) {
+    }
+
+    public record SavedGroupResponse(
+            String id,
+            String title,
+            String color,
+            int sortOrder,
+            boolean collapsed,
+            List<SavedTabResponse> tabs) {
+    }
+
+    private static final class SavedGroupBuilder {
+        private final UUID id;
+        private final String title;
+        private final String color;
+        private final int sortOrder;
+        private final boolean collapsed;
+        private final List<SavedTabResponse> tabs = new ArrayList<>();
+
+        private SavedGroupBuilder(
+                UUID id, String title, String color, int sortOrder, boolean collapsed) {
+            this.id = id;
+            this.title = title;
+            this.color = color;
+            this.sortOrder = sortOrder;
+            this.collapsed = collapsed;
+        }
+
+        private SavedGroupResponse toResponse() {
+            return new SavedGroupResponse(
+                    id.toString(), title, color, sortOrder, collapsed, List.copyOf(tabs));
+        }
     }
 
     @PUT
@@ -351,8 +506,8 @@ public class PestañasController {
             groupId = idCollision.longValue() == 0 ? clientGroupId : UUID.randomUUID();
             entityManager.createNativeQuery("""
                     INSERT INTO user_tab_groups
-                        (id, user_id, workspace_id, name, color, sort_order, is_collapsed)
-                    VALUES (:id, :userId, :workspaceId, :name, :color, :sortOrder, :collapsed)
+                        (id, user_id, workspace_id, name, color, sort_order, is_collapsed, is_saved)
+                    VALUES (:id, :userId, :workspaceId, :name, :color, :sortOrder, :collapsed, :saved)
                     """)
                     .setParameter("id", groupId)
                     .setParameter("userId", userId)
@@ -361,13 +516,15 @@ public class PestañasController {
                     .setParameter("color", group.color())
                     .setParameter("sortOrder", group.sortOrder())
                     .setParameter("collapsed", group.collapsed())
+                    .setParameter("saved", Boolean.TRUE.equals(group.saved()))
                     .executeUpdate();
             return groupId;
         }
         entityManager.createNativeQuery("""
                 UPDATE user_tab_groups
                 SET name = :name, color = :color, sort_order = :sortOrder,
-                    is_collapsed = :collapsed, updated_at = CURRENT_TIMESTAMP
+                    is_collapsed = :collapsed, is_saved = :saved,
+                    updated_at = CURRENT_TIMESTAMP
                 WHERE id = :id AND user_id = :userId AND workspace_id = :workspaceId
                 """)
                 .setParameter("id", groupId)
@@ -377,6 +534,7 @@ public class PestañasController {
                 .setParameter("color", group.color())
                 .setParameter("sortOrder", group.sortOrder())
                 .setParameter("collapsed", group.collapsed())
+                .setParameter("saved", Boolean.TRUE.equals(group.saved()))
                 .executeUpdate();
         return groupId;
     }
@@ -411,22 +569,26 @@ public class PestañasController {
         entityManager.createNativeQuery("""
                 INSERT INTO browser_tabs
                     (browser_session_id, window_id, client_tab_id, sort_order, last_activated_at,
-                     current_url, current_title)
+                     closed_at, current_url, current_title)
                 VALUES (:sessionId, :windowId, :clientTabId, :sortOrder,
-                        CASE WHEN :active THEN CURRENT_TIMESTAMP ELSE NULL END, :url, :title)
+                        CASE WHEN :active THEN CURRENT_TIMESTAMP ELSE NULL END,
+                        CASE WHEN :closed THEN CURRENT_TIMESTAMP ELSE NULL END, :url, :title)
                 ON CONFLICT (window_id, client_tab_id) DO UPDATE
                 SET sort_order = EXCLUDED.sort_order,
                     last_activated_at = CASE WHEN :active THEN CURRENT_TIMESTAMP
                         ELSE browser_tabs.last_activated_at END,
                     current_url = EXCLUDED.current_url,
                     current_title = EXCLUDED.current_title,
-                    closed_at = NULL
+                    closed_at = CASE WHEN :closed
+                        THEN COALESCE(browser_tabs.closed_at, CURRENT_TIMESTAMP)
+                        ELSE NULL END
                 """)
                 .setParameter("sessionId", sessionId)
                 .setParameter("windowId", windowId)
                 .setParameter("clientTabId", clientTabId)
                 .setParameter("sortOrder", tab.sortOrder())
                 .setParameter("active", tab.active())
+                .setParameter("closed", Boolean.TRUE.equals(tab.closed()))
                 .setParameter("url", tab.url())
                 .setParameter("title", tab.title())
                 .executeUpdate();

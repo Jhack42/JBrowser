@@ -7,6 +7,8 @@ import type {
   ElectronAuthUpdate,
   ElectronAuthUser,
   ElectronRegistrationResult,
+  SavedTabGroup,
+  SavedTabGroupTab,
   TabGroupColor
 } from '../../preload/types'
 
@@ -66,6 +68,7 @@ export interface BrowserTabGroupsSyncRequest {
     color: TabGroupColor
     sortOrder: number
     collapsed: boolean
+    saved: boolean
   }>
   tabs: Array<{
     id: string
@@ -74,6 +77,7 @@ export interface BrowserTabGroupsSyncRequest {
     title: string
     sortOrder: number
     active: boolean
+    closed: boolean
   }>
 }
 
@@ -103,6 +107,19 @@ export interface RemoteHistoryEvent {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isTabGroupColor(value: unknown): value is TabGroupColor {
+  return (
+    value === 'gray' ||
+    value === 'blue' ||
+    value === 'red' ||
+    value === 'yellow' ||
+    value === 'green' ||
+    value === 'pink' ||
+    value === 'purple' ||
+    value === 'cyan'
+  )
 }
 
 function isBrowserDevicePlatform(value: unknown): value is BrowserDevicePlatform {
@@ -349,6 +366,71 @@ export class ElectronAuthService {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(snapshot)
     })
+    return response !== null
+  }
+
+  async getSavedTabGroups(): Promise<SavedTabGroup[] | null> {
+    const response = await this.authenticatedRequest('/api/electron/tabs/groups/saved', {
+      method: 'GET'
+    })
+    if (!response) return null
+    if (!Array.isArray(response.groups)) {
+      throw new Error('El servidor no devolvió la lista de grupos guardados.')
+    }
+
+    return response.groups.map((value): SavedTabGroup => {
+      if (
+        !isRecord(value) ||
+        typeof value.id !== 'string' ||
+        typeof value.title !== 'string' ||
+        !isTabGroupColor(value.color) ||
+        typeof value.collapsed !== 'boolean' ||
+        typeof value.sortOrder !== 'number' ||
+        !Number.isInteger(value.sortOrder) ||
+        !Array.isArray(value.tabs)
+      ) {
+        throw new Error('El servidor devolvió un grupo guardado no válido.')
+      }
+      const tabs = value.tabs.map((tab): SavedTabGroupTab => {
+        if (
+          !isRecord(tab) ||
+          typeof tab.id !== 'string' ||
+          typeof tab.url !== 'string' ||
+          typeof tab.title !== 'string' ||
+          typeof tab.sortOrder !== 'number' ||
+          !Number.isInteger(tab.sortOrder)
+        ) {
+          throw new Error('El servidor devolvió una pestaña guardada no válida.')
+        }
+        return {
+          id: tab.id,
+          url: tab.url,
+          title: tab.title,
+          sortOrder: tab.sortOrder
+        }
+      })
+      if (tabs.length === 0) {
+        throw new Error('El servidor devolvió un grupo guardado sin pestañas.')
+      }
+      return {
+        id: value.id,
+        title: value.title,
+        color: value.color,
+        collapsed: value.collapsed,
+        sortOrder: value.sortOrder,
+        tabs
+      }
+    })
+  }
+
+  async deleteSavedTabGroup(groupId: string): Promise<boolean> {
+    if (typeof groupId !== 'string' || !groupId) {
+      throw new Error('El identificador del grupo no es válido.')
+    }
+    const response = await this.authenticatedRequest(
+      `/api/electron/tabs/groups/saved/${encodeURIComponent(groupId)}`,
+      { method: 'DELETE' }
+    )
     return response !== null
   }
 

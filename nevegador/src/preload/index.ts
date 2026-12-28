@@ -45,6 +45,9 @@ const browser: BrowserAPI = {
   updateTabGroup: (groupId, updates) =>
     ipcRenderer.invoke('browser:update-tab-group', groupId, updates),
   removeTabGroup: (groupId) => ipcRenderer.invoke('browser:remove-tab-group', groupId),
+  deleteTabGroup: (groupId) => ipcRenderer.invoke('browser:delete-tab-group', groupId),
+  moveTabGroupToWindow: (groupId) =>
+    ipcRenderer.invoke('browser:move-tab-group-to-window', groupId),
   moveTabToGroup: (tabId, groupId, beforeTabId) =>
     ipcRenderer.invoke('browser:move-tab-to-group', tabId, groupId, beforeTabId),
   reorderTabGroups: (groupIds) => ipcRenderer.invoke('browser:reorder-tab-groups', groupIds),

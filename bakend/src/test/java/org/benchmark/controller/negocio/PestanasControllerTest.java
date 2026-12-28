@@ -19,9 +19,16 @@ class PestanasControllerTest {
                 UUID.randomUUID().toString(),
                 UUID.randomUUID().toString(),
                 UUID.randomUUID().toString(),
-                List.of(new PestañasController.GroupRequest(groupId, "Trabajo", "blue", 0, false)),
+                List.of(new PestañasController.GroupRequest(
+                        groupId, "Trabajo", "blue", 0, false, true)),
                 List.of(new PestañasController.TabRequest(
-                        UUID.randomUUID().toString(), groupId, "https://example.com", "Ejemplo", 0, true)));
+                        UUID.randomUUID().toString(),
+                        groupId,
+                        "https://example.com",
+                        "Ejemplo",
+                        0,
+                        false,
+                        true)));
 
         assertNull(controller.validate(request));
     }
@@ -40,7 +47,8 @@ class PestanasControllerTest {
                         "https://example.com",
                         "Ejemplo",
                         0,
-                        true)));
+                        true,
+                        false)));
 
         assertNotNull(controller.validate(request));
     }

@@ -73,6 +73,9 @@ function TabContextMenuWindow(): React.JSX.Element {
           onNewTab={async () => {
             await window.browser.newTab()
           }}
+          onToggleMute={async () => {
+            await window.browser.setTabAudioMuted(tab.id, !tab.audioMuted)
+          }}
           tab={tab}
           x={0}
           y={0}

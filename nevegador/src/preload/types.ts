@@ -63,6 +63,22 @@ export interface TabGroup {
   tabIds: string[]
 }
 
+export interface SavedTabGroupTab {
+  id: string
+  url: string
+  title: string
+  sortOrder: number
+}
+
+export interface SavedTabGroup {
+  id: string
+  title: string
+  color: TabGroupColor
+  collapsed: boolean
+  sortOrder: number
+  tabs: SavedTabGroupTab[]
+}
+
 export interface BrowserOrganization {
   tabs: BrowserTab[]
   groups: TabGroup[]
@@ -271,6 +287,10 @@ export type BrowserHomeBackground = 'blue' | 'violet' | 'green'
 
 export interface BrowserHomeAPI {
   navigate: (input: string) => Promise<void>
+  getSavedTabGroups: () => Promise<SavedTabGroup[]>
+  openSavedTabGroup: (groupId: string) => Promise<void>
+  deleteSavedTabGroup: (groupId: string) => Promise<void>
+  onSavedTabGroupsUpdated: (callback: () => void) => () => void
   getAuthUser: () => Promise<ElectronAuthUser | null>
   signIn: (email: string, password: string) => Promise<ElectronAuthUser>
   register: (
@@ -653,6 +673,8 @@ export interface BrowserAPI {
     updates: { title?: string; color?: TabGroupColor; collapsed?: boolean }
   ) => Promise<BrowserOrganization>
   removeTabGroup: (groupId: string) => Promise<BrowserOrganization>
+  deleteTabGroup: (groupId: string) => Promise<BrowserOrganization>
+  moveTabGroupToWindow: (groupId: string) => Promise<void>
   moveTabToGroup: (
     tabId: string,
     groupId: string | null,

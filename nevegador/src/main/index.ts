@@ -59,6 +59,7 @@ import type {
   HomeWallpaperPlaybackPosition,
   HomePresentationSettings,
   HomePresentationState,
+  SavedTabGroup,
   TabGroup,
   TabGroupColor
 } from '../preload/types'
@@ -114,6 +115,7 @@ interface WindowSession {
   historyWindowId: string
   tabs: Map<string, TabRecord>
   groups: TabGroup[]
+  savedGroups: SavedTabGroup[]
   activeTabId: string
   playerFullscreenTabId: string | null
   viewport: BrowserBounds
@@ -241,7 +243,7 @@ function broadcastElectronAuthUpdate(update: ElectronAuthUpdate): void {
         browserHistorySyncError = undefined
         broadcastHistoryUpdated()
         for (const browserSession of sessions.values()) {
-          synchronizeTabGroups(browserSession)
+          void synchronizeTabGroups(browserSession)
         }
       })
     browserHistoryDeviceRegistrationTask = registrationTask
@@ -313,12 +315,14 @@ interface PersistedWindowState {
   id: string
   tabs: BrowserTab[]
   groups: TabGroup[]
+  savedGroups: SavedTabGroup[]
   activeTabId: string
 }
 
 interface PersistedBrowserState {
   tabs: BrowserTab[]
   groups: TabGroup[]
+  savedGroups?: SavedTabGroup[]
   activeTabId: string
   autoplayMode: AutoplayMode
   adBlockSettings: AdBlockSettings
@@ -538,7 +542,7 @@ function isAdBlockSettings(value: unknown): value is AdBlockSettings {
 }
 
 function persistSession(session: WindowSession): void {
-  if (session.tabs.size === 0) {
+  if (session.tabs.size === 0 && session.savedGroups.length === 0) {
     persistedWindows.delete(session.restoreId)
   } else {
     const organization = getOrganization(session)
@@ -550,6 +554,7 @@ function persistSession(session: WindowSession): void {
         faviconCandidates: undefined
       })),
       groups: organization.groups,
+      savedGroups: session.savedGroups,
       activeTabId: organization.activeTabId
     })
   }
@@ -802,6 +807,33 @@ function readPersistedState(): PersistedBrowserState | undefined {
           groupColors.includes(group.color) &&
           typeof group.collapsed === 'boolean'
       )
+      const savedGroups = (Array.isArray(storedWindow.savedGroups)
+        ? storedWindow.savedGroups
+        : []
+      ).filter(
+        (group): group is SavedTabGroup =>
+          typeof group === 'object' &&
+          group !== null &&
+          typeof group.id === 'string' &&
+          typeof group.title === 'string' &&
+          group.title.length > 0 &&
+          groupColors.includes(group.color) &&
+          typeof group.collapsed === 'boolean' &&
+          typeof group.sortOrder === 'number' &&
+          Number.isInteger(group.sortOrder) &&
+          Array.isArray(group.tabs) &&
+          group.tabs.length > 0 &&
+          group.tabs.every(
+            (tab) =>
+              typeof tab === 'object' &&
+              tab !== null &&
+              typeof tab.id === 'string' &&
+              typeof tab.url === 'string' &&
+              typeof tab.title === 'string' &&
+              typeof tab.sortOrder === 'number' &&
+              Number.isInteger(tab.sortOrder)
+          )
+      )
       const groupIds = new Set(groups.map((group) => group.id))
       const tabs = storedWindow.tabs.filter(
         (tab): tab is BrowserTab =>
@@ -813,7 +845,7 @@ function readPersistedState(): PersistedBrowserState | undefined {
           typeof tab.favicon === 'string' &&
           (tab.groupId === undefined || typeof tab.groupId === 'string')
       )
-      if (!tabs.length) return
+      if (!tabs.length && !savedGroups.length) return
       const activeGroupIds = new Set(tabs.map((tab) => tab.groupId).filter(Boolean))
       return {
         id:
@@ -842,11 +874,12 @@ function readPersistedState(): PersistedBrowserState | undefined {
         groups: groups
           .filter((group) => activeGroupIds.has(group.id))
           .map((group) => ({ ...group, tabIds: [] })),
+        savedGroups,
         activeTabId:
           typeof storedWindow.activeTabId === 'string' &&
           tabs.some((tab) => tab.id === storedWindow.activeTabId)
             ? storedWindow.activeTabId
-            : tabs[0].id
+            : tabs[0]?.id ?? ''
       }
     }
     const storedWindows =
@@ -1034,7 +1067,7 @@ function setActiveTab(session: WindowSession, tabId: string, recordActivation = 
       })
     }
   }
-  if (changed) synchronizeTabGroups(session)
+  if (changed) void synchronizeTabGroups(session)
 }
 
 function attachPlayerFullscreen(
@@ -1139,6 +1172,17 @@ function broadcastHomeBookmarks(browserSession: WindowSession): void {
     const contents = tab.view?.webContents
     if (contents && !contents.isDestroyed() && isHomeUrl(contents.getURL())) {
       contents.send('home:bookmarks-updated', browserSession.homeBookmarks)
+    }
+  }
+}
+
+function broadcastSavedTabGroupsUpdated(): void {
+  for (const browserSession of sessions.values()) {
+    for (const tab of browserSession.tabs.values()) {
+      const contents = tab.view?.webContents
+      if (contents && !contents.isDestroyed() && isHomeUrl(contents.getURL())) {
+        contents.send('home:saved-tab-groups-updated')
+      }
     }
   }
 }
@@ -1466,7 +1510,7 @@ function recordHistoryActivity(
       console.error('No se pudo sincronizar el historial:', error)
       broadcastHistoryUpdated()
     })
-    if (type === 'navigation') synchronizeTabGroups(browserSession)
+    if (type === 'navigation') void synchronizeTabGroups(browserSession)
     broadcastHistoryUpdated()
   } catch (error) {
     const message =
@@ -1486,18 +1530,18 @@ function recordHistoryActivity(
   }
 }
 
-function synchronizeTabGroups(browserSession: WindowSession): void {
+function synchronizeTabGroups(browserSession: WindowSession): Promise<void> {
   const store = browserHistoryStore
   const authService = electronAuthService
-  if (!store || !authService) return
+  if (!store || !authService) return Promise.resolve()
   try {
-    if (!authService.getUser()) return
+    if (!authService.getUser()) return Promise.resolve()
   } catch (error) {
     browserHistorySyncError =
       error instanceof Error ? error.message : 'No se pudo leer la sesión para sincronizar grupos.'
     console.error('No se pudo leer la sesión para sincronizar grupos de pestañas:', error)
     broadcastHistoryUpdated()
-    return
+    return Promise.reject(error)
   }
 
   const previousTask = browserTabGroupsSyncTask ?? Promise.resolve()
@@ -1515,30 +1559,55 @@ function synchronizeTabGroups(browserSession: WindowSession): void {
         sessionId: browserSession.historySessionId,
         windowId: browserSession.historyWindowId,
         workspaceWindowId: browserSession.restoreId,
-        groups: browserSession.groups.map((group, sortOrder) => ({
-          id: group.id,
-          title: group.title,
-          color: group.color,
-          sortOrder,
-          collapsed: group.collapsed
-        })),
-        tabs: [...browserSession.tabs.values()].map((tab, sortOrder) => {
-          const contents = tab.view?.webContents
-          return {
-            id: tab.state.id,
-            groupId: tab.state.groupId ?? null,
-            url:
-              contents && !contents.isDestroyed()
-                ? contents.getURL() || tab.state.url
-                : tab.state.url,
-            title:
-              contents && !contents.isDestroyed()
-                ? contents.getTitle() || tab.state.title
-                : tab.state.title,
+        groups: [
+          ...browserSession.groups.map((group, sortOrder) => ({
+            id: group.id,
+            title: group.title,
+            color: group.color,
             sortOrder,
-            active: tab.state.id === browserSession.activeTabId
-          }
-        })
+            collapsed: group.collapsed,
+            saved: false
+          })),
+          ...browserSession.savedGroups.map((group) => ({
+            id: group.id,
+            title: group.title,
+            color: group.color,
+            sortOrder: browserSession.groups.length + group.sortOrder,
+            collapsed: group.collapsed,
+            saved: true
+          }))
+        ],
+        tabs: [
+          ...[...browserSession.tabs.values()].map((tab, sortOrder) => {
+            const contents = tab.view?.webContents
+            return {
+              id: tab.state.id,
+              groupId: tab.state.groupId ?? null,
+              url:
+                contents && !contents.isDestroyed()
+                  ? contents.getURL() || tab.state.url
+                  : tab.state.url,
+              title:
+                contents && !contents.isDestroyed()
+                  ? contents.getTitle() || tab.state.title
+                  : tab.state.title,
+              sortOrder,
+              active: tab.state.id === browserSession.activeTabId,
+              closed: false
+            }
+          }),
+          ...browserSession.savedGroups.flatMap((group) =>
+            group.tabs.map((tab) => ({
+              id: tab.id,
+              groupId: group.id,
+              url: tab.url,
+              title: tab.title,
+              sortOrder: tab.sortOrder,
+              active: false,
+              closed: true
+            }))
+          )
+        ]
       }
       const synced = await authService.syncTabGroups(snapshot)
       if (!synced) throw new Error('No se pudieron guardar los grupos de pestañas en el servidor.')
@@ -1555,20 +1624,26 @@ function synchronizeTabGroups(browserSession: WindowSession): void {
     console.error('No se pudieron sincronizar los grupos de pestañas:', error)
     broadcastHistoryUpdated()
   })
+  return trackedTask
 }
 
-function addTab(session: WindowSession, loadHomePage = true): BrowserTab {
+function addTab(
+  session: WindowSession,
+  loadHomePage = true,
+  initialState?: Pick<BrowserTab, 'id' | 'title' | 'url' | 'groupId'>
+): BrowserTab {
   const tab: TabRecord = {
     state: {
-      id: randomUUID(),
-      title: 'Nueva pestaña',
-      url: HOME_URL,
+      id: initialState?.id ?? randomUUID(),
+      title: initialState?.title ?? 'Nueva pestaña',
+      url: initialState?.url ?? HOME_URL,
       favicon: '',
       loading: false,
       canGoBack: false,
       canGoForward: false,
       audioPlaying: false,
-      audioMuted: false
+      audioMuted: false,
+      ...(initialState?.groupId ? { groupId: initialState.groupId } : {})
     }
   }
   session.tabs.set(tab.state.id, tab)
@@ -1642,11 +1717,15 @@ function moveTabRecord(
   if (tab) sendTabState(session, tab)
   sendGroupsUpdated(session)
   persistSession(session)
-  synchronizeTabGroups(session)
+  void synchronizeTabGroups(session)
   return getOrganization(session)
 }
 
-async function closeTabRecord(session: WindowSession, tabId: string): Promise<void> {
+async function closeTabRecord(
+  session: WindowSession,
+  tabId: string,
+  synchronize = true
+): Promise<void> {
   const tab = session.tabs.get(tabId)
   if (!tab) return
   recordHistoryActivity(session, 'tab_closed', tab, {
@@ -1664,7 +1743,7 @@ async function closeTabRecord(session: WindowSession, tabId: string): Promise<vo
   session.groups = session.groups.filter((group) =>
     [...session.tabs.values()].some((item) => item.state.groupId === group.id)
   )
-  synchronizeTabGroups(session)
+  if (synchronize) void synchronizeTabGroups(session)
 }
 
 function resolveAddress(input: string, browserSession?: WindowSession): string {
@@ -2587,10 +2666,95 @@ function transferTabRecord(
   sendOrganizationUpdated(destination)
   persistSession(source)
   persistSession(destination)
-  synchronizeTabGroups(source)
-  synchronizeTabGroups(destination)
+  void synchronizeTabGroups(source)
+  void synchronizeTabGroups(destination)
   if (sourceIsEmpty) source.window.close()
   return getOrganization(destination)
+}
+
+async function moveTabGroupToNewWindow(
+  source: WindowSession,
+  groupId: string
+): Promise<void> {
+  const group = source.groups.find((item) => item.id === groupId)
+  if (!group) throw new Error('El grupo de pestañas ya no existe.')
+  const tabs = [...source.tabs.values()].filter((tab) => tab.state.groupId === groupId)
+  if (tabs.length === 0) throw new Error('El grupo no contiene pestañas para mover.')
+
+  const previousActiveTabId = source.activeTabId
+  const previousTabOrder = [...source.tabs.keys()]
+  const previousGroupIndex = source.groups.findIndex((item) => item.id === groupId)
+  const fallbackTab =
+    source.tabs.size === tabs.length ? addTab(source) : undefined
+  const detachedWindow = createWindow(undefined, undefined, false)
+  const destination = sessions.get(detachedWindow.webContents.id)
+  if (!destination) {
+    detachedWindow.close()
+    throw new Error('No se pudo inicializar la ventana de destino.')
+  }
+
+  destination.groups.push({ ...group, tabIds: [] })
+  const movedTabIds: string[] = []
+  try {
+    for (const tab of tabs) {
+      transferTabRecord(source, destination, tab.state.id, undefined, groupId)
+      movedTabIds.push(tab.state.id)
+    }
+  } catch (error) {
+    const rollbackErrors: unknown[] = []
+    if (!source.groups.some((item) => item.id === groupId)) {
+      source.groups.splice(
+        Math.min(previousGroupIndex, source.groups.length),
+        0,
+        { ...group, tabIds: [] }
+      )
+    }
+    const rollbackTabIds = [...movedTabIds].sort(
+      (left, right) => previousTabOrder.indexOf(left) - previousTabOrder.indexOf(right)
+    )
+    for (const tabId of rollbackTabIds) {
+      try {
+        const previousIndex = previousTabOrder.indexOf(tabId)
+        const nextTabId = previousTabOrder
+          .slice(previousIndex + 1)
+          .find((candidateId) => source.tabs.has(candidateId))
+        const beforeTabId =
+          nextTabId ?? (fallbackTab && source.tabs.has(fallbackTab.id) ? fallbackTab.id : undefined)
+        transferTabRecord(destination, source, tabId, beforeTabId, groupId)
+      } catch (rollbackError) {
+        rollbackErrors.push(rollbackError)
+      }
+    }
+    if (fallbackTab && source.tabs.has(fallbackTab.id)) {
+      try {
+        await closeTabRecord(source, fallbackTab.id, false)
+      } catch (rollbackError) {
+        rollbackErrors.push(rollbackError)
+      }
+    }
+    if (source.tabs.has(previousActiveTabId)) setActiveTab(source, previousActiveTabId)
+    if (rollbackErrors.length > 0) {
+      persistSession(source)
+      persistSession(destination)
+      if (!detachedWindow.isDestroyed()) detachedWindow.focus()
+      throw new AggregateError(rollbackErrors, 'No se pudo revertir el movimiento del grupo.', {
+        cause: error
+      })
+    }
+    destination.groups = destination.groups.filter((item) => item.id !== groupId)
+    if (!detachedWindow.isDestroyed()) detachedWindow.close()
+    throw error
+  }
+
+  const activeTabId = tabs.some((tab) => tab.state.id === previousActiveTabId)
+    ? previousActiveTabId
+    : tabs[0].state.id
+  setActiveTab(destination, activeTabId, false)
+  updateSessionTabVisibility(destination)
+  destination.window.focus()
+  await synchronizeTabGroups(source)
+  await synchronizeTabGroups(destination)
+  broadcastSavedTabGroupsUpdated()
 }
 
 function isOverBrowserTabStrip(screenX: number, screenY: number): boolean {
@@ -2944,6 +3108,7 @@ function createWindow(
       ])
     ),
     groups: restoredWindow?.groups ?? restoredState?.groups ?? [],
+    savedGroups: restoredWindow?.savedGroups ?? restoredState?.savedGroups ?? [],
     activeTabId: restoredWindow?.activeTabId ?? restoredState?.activeTabId ?? '',
     playerFullscreenTabId: null,
     viewport: { x: 0, y: 109, width: 1180, height: 671 },
@@ -3033,7 +3198,7 @@ function createWindow(
   } else {
     void window.loadFile(join(__dirname, '../renderer/index.html'))
   }
-  synchronizeTabGroups(session)
+  void synchronizeTabGroups(session)
   return window
 }
 
@@ -3941,7 +4106,7 @@ ipcMain.handle(
     if (updates.collapsed !== undefined) group.collapsed = updates.collapsed
     sendGroupsUpdated(session)
     persistSession(session)
-    synchronizeTabGroups(session)
+    void synchronizeTabGroups(session)
     return getOrganization(session)
   }
 )
@@ -3960,7 +4125,7 @@ ipcMain.handle('browser:remove-tab-group', (event, groupId: string) => {
   session.groups = session.groups.filter((group) => group.id !== groupId)
   sendGroupsUpdated(session)
   persistSession(session)
-  synchronizeTabGroups(session)
+  void synchronizeTabGroups(session)
   return getOrganization(session)
 })
 
@@ -3983,19 +4148,58 @@ ipcMain.handle('browser:reorder-tab-groups', (event, groupIds: string[]) => {
   session.groups = groupIds.map((id) => groups.get(id)!)
   sendGroupsUpdated(session)
   persistSession(session)
-  synchronizeTabGroups(session)
+  void synchronizeTabGroups(session)
   return getOrganization(session)
 })
 
-ipcMain.handle('browser:close-tab-group', async (event, groupId: string) => {
-  const session = getSession(event.sender.id)
+function snapshotSavedTabGroup(session: WindowSession, group: TabGroup): SavedTabGroup {
+  const tabs = [...session.tabs.values()].filter((tab) => tab.state.groupId === group.id)
+  if (tabs.length === 0) throw new Error('El grupo no contiene pestañas para guardar.')
+  return {
+    id: group.id,
+    title: group.title,
+    color: group.color,
+    collapsed: group.collapsed,
+    sortOrder: Math.max(0, session.groups.findIndex((item) => item.id === group.id)),
+    tabs: tabs.map((tab, sortOrder) => {
+      const contents = tab.view?.webContents
+      return {
+        id: tab.state.id,
+        url:
+          contents && !contents.isDestroyed()
+            ? contents.getURL() || tab.state.url
+            : tab.state.url,
+        title:
+          contents && !contents.isDestroyed()
+            ? contents.getTitle() || tab.state.title
+            : tab.state.title,
+        sortOrder
+      }
+    })
+  }
+}
+
+async function closeTabGroupRecord(
+  session: WindowSession,
+  groupId: string,
+  saveGroup: boolean
+): Promise<BrowserOrganization> {
   const group = session.groups.find((item) => item.id === groupId)
   if (!group) throw new Error('El grupo de pestañas ya no existe.')
+  if (saveGroup) {
+    const savedGroup = snapshotSavedTabGroup(session, group)
+    session.savedGroups = [
+      ...session.savedGroups.filter((item) => item.id !== groupId),
+      savedGroup
+    ]
+  } else {
+    session.savedGroups = session.savedGroups.filter((item) => item.id !== groupId)
+  }
   const closingIds = [...session.tabs.values()]
     .filter((tab) => tab.state.groupId === groupId)
     .map((tab) => tab.state.id)
   const activeTabWasClosed = closingIds.includes(session.activeTabId)
-  for (const id of closingIds) await closeTabRecord(session, id)
+  for (const id of closingIds) await closeTabRecord(session, id, false)
   session.groups = session.groups.filter((item) => item.id !== groupId)
   if (session.tabs.size === 0) {
     addTab(session)
@@ -4011,8 +4215,23 @@ ipcMain.handle('browser:close-tab-group', async (event, groupId: string) => {
   }
   sendGroupsUpdated(session)
   persistSession(session)
-  synchronizeTabGroups(session)
+  await synchronizeTabGroups(session)
+  broadcastSavedTabGroupsUpdated()
   return getOrganization(session)
+}
+
+ipcMain.handle('browser:close-tab-group', async (event, groupId: string) =>
+  closeTabGroupRecord(getSession(event.sender.id), groupId, true)
+)
+
+ipcMain.handle('browser:delete-tab-group', async (event, groupId: string) =>
+  closeTabGroupRecord(getSession(event.sender.id), groupId, false)
+)
+
+ipcMain.handle('browser:move-tab-group-to-window', async (event, groupId: string) => {
+  const session = getSession(event.sender.id)
+  if (typeof groupId !== 'string') throw new Error('El identificador del grupo no es válido.')
+  await moveTabGroupToNewWindow(session, groupId)
 })
 
 ipcMain.handle(
@@ -4175,6 +4394,134 @@ ipcMain.handle('home:navigate', async (event, input: string): Promise<void> => {
     throw new Error('La dirección o búsqueda no es válida.')
   }
   await navigate(owner, tab.state.id, input)
+})
+
+function getLocalSavedTabGroups(): SavedTabGroup[] {
+  return [...sessions.values()].flatMap((browserSession) => browserSession.savedGroups)
+}
+
+async function restoreSavedTabGroup(
+  session: WindowSession,
+  savedGroup: SavedTabGroup
+): Promise<void> {
+  const tabs = [...savedGroup.tabs].sort((left, right) => left.sortOrder - right.sortOrder)
+  if (tabs.length === 0) throw new Error('El grupo guardado no contiene pestañas.')
+  if (tabs.some((tab) => session.tabs.has(tab.id))) {
+    throw new Error('Una pestaña del grupo guardado ya está abierta en esta ventana.')
+  }
+
+  const activeSession = [...sessions.values()].find((browserSession) =>
+    browserSession.groups.some((group) => group.id === savedGroup.id)
+  )
+  if (activeSession) {
+    const activeTab = [...activeSession.tabs.values()].find(
+      (tab) => tab.state.groupId === savedGroup.id
+    )
+    if (activeTab) {
+      setActiveTab(activeSession, activeTab.state.id)
+      activeSession.window.focus()
+      return
+    }
+  }
+
+  for (const browserSession of sessions.values()) {
+    const previousSavedCount = browserSession.savedGroups.length
+    browserSession.savedGroups = browserSession.savedGroups.filter(
+      (group) => group.id !== savedGroup.id
+    )
+    if (browserSession.savedGroups.length !== previousSavedCount) {
+      persistSession(browserSession)
+      if (browserSession !== session) void synchronizeTabGroups(browserSession)
+    }
+  }
+
+  const group: TabGroup = {
+    id: savedGroup.id,
+    title: savedGroup.title,
+    color: savedGroup.color,
+    collapsed: savedGroup.collapsed,
+    tabIds: []
+  }
+  session.groups.splice(Math.min(savedGroup.sortOrder, session.groups.length), 0, group)
+  for (const savedTab of tabs) {
+    const tab = addTab(session, false, {
+      id: savedTab.id,
+      title: savedTab.title,
+      url: savedTab.url,
+      groupId: savedGroup.id
+    })
+    void navigate(session, tab.id, savedTab.url).catch((error: unknown) => {
+      console.error('No se pudo restaurar una pestaña del grupo guardado:', error)
+    })
+  }
+  setActiveTab(session, tabs[0].id, false)
+  updateSessionTabVisibility(session)
+  sendGroupsUpdated(session)
+  persistSession(session)
+  await synchronizeTabGroups(session)
+  broadcastSavedTabGroupsUpdated()
+}
+
+ipcMain.handle('home:get-saved-tab-groups', async (event): Promise<SavedTabGroup[]> => {
+  getHomeOwner(event.sender)
+  const localGroups = getLocalSavedTabGroups()
+  const remoteGroups = electronAuthService
+    ? await electronAuthService.getSavedTabGroups()
+    : null
+  const merged = new Map((remoteGroups ?? []).map((group) => [group.id, group]))
+  for (const group of localGroups) merged.set(group.id, group)
+  const activeGroupIds = new Set(
+    [...sessions.values()].flatMap((browserSession) =>
+      browserSession.groups.map((group) => group.id)
+    )
+  )
+  return [...merged.values()]
+    .filter((group) => !activeGroupIds.has(group.id))
+    .sort((left, right) => left.sortOrder - right.sortOrder || left.title.localeCompare(right.title))
+})
+
+ipcMain.handle('home:open-saved-tab-group', async (event, groupId: unknown): Promise<void> => {
+  const { owner } = getHomeOwner(event.sender)
+  if (typeof groupId !== 'string' || !groupId || groupId.length > 36) {
+    throw new Error('El identificador del grupo guardado no es válido.')
+  }
+  const localGroup = getLocalSavedTabGroups().find((group) => group.id === groupId)
+  const remoteGroups = localGroup || !electronAuthService
+    ? null
+    : await electronAuthService.getSavedTabGroups()
+  const savedGroup = localGroup ?? remoteGroups?.find((group) => group.id === groupId)
+  if (!savedGroup) throw new Error('El grupo guardado ya no existe.')
+  await restoreSavedTabGroup(owner, savedGroup)
+})
+
+ipcMain.handle('home:delete-saved-tab-group', async (event, groupId: unknown): Promise<void> => {
+  getHomeOwner(event.sender)
+  if (typeof groupId !== 'string' || !groupId || groupId.length > 36) {
+    throw new Error('El identificador del grupo guardado no es válido.')
+  }
+  const localGroup = getLocalSavedTabGroups().some((group) => group.id === groupId)
+  if (electronAuthService) {
+    const remoteGroups = await electronAuthService.getSavedTabGroups()
+    if (remoteGroups?.some((group) => group.id === groupId)) {
+      const deleted = await electronAuthService.deleteSavedTabGroup(groupId)
+      if (!deleted) throw new Error('No se pudo eliminar el grupo guardado del servidor.')
+    } else if (!localGroup) {
+      throw new Error('El grupo guardado ya no existe.')
+    }
+  } else if (!localGroup) {
+    throw new Error('El grupo guardado ya no existe.')
+  }
+  for (const browserSession of sessions.values()) {
+    const previousSavedCount = browserSession.savedGroups.length
+    browserSession.savedGroups = browserSession.savedGroups.filter(
+      (group) => group.id !== groupId
+    )
+    if (browserSession.savedGroups.length !== previousSavedCount) {
+      persistSession(browserSession)
+      void synchronizeTabGroups(browserSession)
+    }
+  }
+  broadcastSavedTabGroupsUpdated()
 })
 
 ipcMain.handle('home:auth:get-user', (event): ElectronAuthUser | null => {
@@ -4793,7 +5140,7 @@ app.whenReady().then(async () => {
           browserHistorySyncError = undefined
           broadcastHistoryUpdated()
           for (const browserSession of sessions.values()) {
-            synchronizeTabGroups(browserSession)
+            void synchronizeTabGroups(browserSession)
           }
         })
       browserHistoryDeviceRegistrationTask = registrationTask

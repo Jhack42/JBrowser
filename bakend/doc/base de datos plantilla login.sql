@@ -222,6 +222,7 @@ CREATE TABLE IF NOT EXISTS user_tab_groups (
         CHECK (color IN ('gray', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan')),
     sort_order INTEGER NOT NULL DEFAULT 0,
     is_collapsed BOOLEAN NOT NULL DEFAULT FALSE,
+    is_saved BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_user_tab_groups_workspace_user
@@ -235,6 +236,9 @@ CREATE TABLE IF NOT EXISTS user_tab_groups (
     CONSTRAINT ck_user_tab_groups_sort_order CHECK (sort_order >= 0),
     CONSTRAINT ck_user_tab_groups_not_own_parent CHECK (parent_group_id IS NULL OR parent_group_id <> id)
 );
+
+ALTER TABLE user_tab_groups
+    ADD COLUMN IF NOT EXISTS is_saved BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_user_tab_groups_root_name
     ON user_tab_groups(workspace_id, lower(name)) WHERE parent_group_id IS NULL;

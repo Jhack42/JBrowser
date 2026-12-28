@@ -3092,7 +3092,8 @@ ipcMain.handle(
     const deviceStatuses: BrowserHistoryDeviceStatus[] = []
     const normalizedQuery = query.query.trim().toLocaleLowerCase()
     const localOnly = selectedDeviceIds.length === 1 && selectedDeviceIds[0] === localDeviceId
-    if (localOnly) {
+    const localDeviceSelected = selectedDeviceIds.includes(localDeviceId)
+    if (localDeviceSelected) {
       for (const browserSession of sessions.values()) {
         for (const tab of browserSession.tabs.values()) {
           const contents = tab.view?.webContents
@@ -3100,6 +3101,33 @@ ipcMain.handle(
           recordLocalHistoryVisit(tab, contents.getURL(), false)
         }
       }
+    }
+    if (localDeviceSelected && !localOnly) {
+      const localVisits: BrowserHistoryVisit[] = []
+      const requiredCount = Math.min(
+        Number.MAX_SAFE_INTEGER,
+        query.offset + query.limit + 1
+      )
+      let localOffset = 0
+      let localHasMore = true
+      while (localVisits.length < requiredCount && localHasMore) {
+        const page = getBrowserHistoryStore().getPage(
+          query.query,
+          localOffset,
+          Math.min(100, requiredCount - localVisits.length)
+        )
+        localVisits.push(
+          ...page.visits.map((visit) => ({
+            ...visit,
+            deviceId: localDeviceId,
+            deviceName: 'Este dispositivo',
+            canDelete: true
+          }))
+        )
+        localOffset += page.visits.length
+        localHasMore = page.hasMore
+      }
+      visits.push(...localVisits)
     }
     const localPage = localOnly
       ? getBrowserHistoryStore().getPage(query.query, query.offset, query.limit)
@@ -3169,35 +3197,18 @@ ipcMain.handle(
 
     if (authService) {
       for (const id of selectedDeviceIds) {
-        const device = id === localDeviceId ? undefined : remoteDevices?.find((item) => item.id === id)
-        if (id !== localDeviceId && !device) {
-          if (remoteDevices) {
-            syncErrors.push('Uno de los dispositivos seleccionados ya no está disponible.')
-          }
+        if (id === localDeviceId) continue
+        const device = remoteDevices?.find((item) => item.id === id)
+        if (!device) {
+          if (remoteDevices) syncErrors.push('Uno de los dispositivos seleccionados ya no está disponible.')
           continue
         }
-        const deviceName = device?.name ?? 'Este dispositivo'
+        const deviceName = device.name
         try {
           const events = await authService.getHistoryTimeline(id)
           if (!events) {
             syncErrors.push(`No se pudo cargar el historial de ${deviceName}.`)
             continue
-          }
-          if (
-            id === localDeviceId &&
-            browserHistoryNavigationSync.state === 'saved' &&
-            events.some(
-              (activity) =>
-                activity.id === browserHistoryNavigationSync.eventId &&
-                activity.type === 'navigation'
-            )
-          ) {
-            browserHistoryNavigationSync = {
-              eventId: browserHistoryNavigationSync.eventId,
-              state: 'verified',
-              occurredAt: browserHistoryNavigationSync.occurredAt,
-              url: browserHistoryNavigationSync.url
-            }
           }
           const deviceVisits = mapRemoteEvents(id, deviceName, events)
           const navigationEvents = events.filter((activity) => activity.type === 'navigation')

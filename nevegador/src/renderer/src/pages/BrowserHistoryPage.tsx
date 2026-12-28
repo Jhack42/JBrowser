@@ -27,7 +27,6 @@ import type {
   BrowserActivityEvent,
   BrowserDevice,
   BrowserHistoryDeviceStatus,
-  BrowserHistoryNavigationSyncStatus,
   BrowserHistoryVisit
 } from '../../../preload/types'
 
@@ -41,15 +40,6 @@ interface VisitGroup {
 
 function localDayNumber(date: Date): number {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
-}
-
-function getNavigationDomain(url?: string): string | undefined {
-  if (!url) return undefined
-  try {
-    return new URL(url).hostname
-  } catch {
-    return undefined
-  }
 }
 
 function getActivityLabel(event: BrowserActivityEvent): string {
@@ -575,8 +565,6 @@ export default function BrowserHistoryPage(): React.JSX.Element {
   const [localDeviceId, setLocalDeviceId] = useState('')
   const [listDeviceIds, setListDeviceIds] = useState<string[]>([])
   const [listDeviceStatuses, setListDeviceStatuses] = useState<BrowserHistoryDeviceStatus[]>([])
-  const [listNavigationSyncStatus, setListNavigationSyncStatus] =
-    useState<BrowserHistoryNavigationSyncStatus | null>(null)
   const [listCheckedAt, setListCheckedAt] = useState<number | null>(null)
   const [listRefreshVersion, setListRefreshVersion] = useState(0)
   const [syncError, setSyncError] = useState('')
@@ -609,7 +597,6 @@ export default function BrowserHistoryPage(): React.JSX.Element {
         if (cancelled) return
         setError(page.syncError ?? '')
         setListDeviceStatuses(page.deviceStatuses)
-        setListNavigationSyncStatus(page.navigationSyncStatus ?? null)
         setListCheckedAt(page.checkedAt)
         setVisits((current) => (offset === 0 ? page.visits : [...current, ...page.visits]))
         setHasMore(page.hasMore)
@@ -619,7 +606,6 @@ export default function BrowserHistoryPage(): React.JSX.Element {
         setVisits([])
         setHasMore(false)
         setListDeviceStatuses([])
-        setListNavigationSyncStatus(null)
         setListCheckedAt(null)
         setError(cause instanceof Error ? cause.message : 'No se pudo cargar el historial.')
       })
@@ -1258,7 +1244,6 @@ export default function BrowserHistoryPage(): React.JSX.Element {
     setSelectedIds(new Set())
     setVisits([])
     setListDeviceStatuses([])
-    setListNavigationSyncStatus(null)
     setListCheckedAt(null)
     setOffset(0)
     setLoading(true)
@@ -1276,6 +1261,7 @@ export default function BrowserHistoryPage(): React.JSX.Element {
   )
   const listOnlyLocalDevice =
     listDeviceIds.length === 1 && listDeviceIds[0] === localDeviceId
+  const hasLocalListDevice = listDeviceIds.includes(localDeviceId)
   const hasRemoteListDevice = listDeviceIds.some((id) => id !== localDeviceId)
 
   const deleteVisits = async (ids: string[]): Promise<void> => {
@@ -1453,8 +1439,9 @@ export default function BrowserHistoryPage(): React.JSX.Element {
               ) : listCheckedAt !== null ? (
                 <span>
                   Verificado {new Date(listCheckedAt).toLocaleTimeString()}:{' '}
-                  {listDeviceStatuses.length
-                    ? listDeviceStatuses.map((status) => (
+                  {hasLocalListDevice && <span>Este dispositivo: historial local. </span>}
+                  {listDeviceStatuses.length ? (
+                    listDeviceStatuses.map((status) => (
                         <span key={status.deviceId}>
                           {status.deviceName}: {status.eventCount} eventos recibidos,{' '}
                           tipos [{Object.entries(status.eventTypes)
@@ -1465,37 +1452,14 @@ export default function BrowserHistoryPage(): React.JSX.Element {
                           {status.matchingVisitCount} visitas que coinciden con la búsqueda.{' '}
                         </span>
                       ))
-                    : 'El servidor no devolvió datos para los dispositivos seleccionados.'}
+                  ) : hasLocalListDevice ? null : (
+                    'El servidor no devolvió datos para los dispositivos seleccionados.'
+                  )}
                 </span>
               ) : (
                 <span>Aún no se pudo verificar el historial del servidor.</span>
               )}
             </div>
-            {listNavigationSyncStatus &&
-              listDeviceIds.includes(localDeviceId) &&
-              !listOnlyLocalDevice && (
-              <p
-                className={`w-full ${
-                  listNavigationSyncStatus.state === 'error'
-                    ? 'text-[#ff9a9a]'
-                    : listNavigationSyncStatus.state === 'pending' ||
-                        listNavigationSyncStatus.state === 'saved'
-                      ? 'text-[#ffcf8a]'
-                      : 'text-[#a8c7fa]'
-                }`}
-                role={listNavigationSyncStatus.state === 'error' ? 'alert' : 'status'}
-              >
-                {listNavigationSyncStatus.state === 'not_detected'
-                  ? 'No se ha detectado una navegación local desde que se inició el navegador.'
-                  : listNavigationSyncStatus.state === 'pending'
-                    ? `Navegación detectada localmente${getNavigationDomain(listNavigationSyncStatus.url) ? ` (${getNavigationDomain(listNavigationSyncStatus.url)})` : ''}; enviando al servidor…`
-                    : listNavigationSyncStatus.state === 'error'
-                      ? `Navegación detectada localmente, pero no se pudo guardar: ${listNavigationSyncStatus.message ?? 'Error desconocido.'}`
-                      : listNavigationSyncStatus.state === 'saved'
-                        ? `El servidor aceptó el envío${getNavigationDomain(listNavigationSyncStatus.url) ? ` de ${getNavigationDomain(listNavigationSyncStatus.url)}` : ''}, pero la consulta aún no encuentra ese evento.`
-                        : `Navegación detectada localmente y verificada en la base de datos del servidor a las ${listNavigationSyncStatus.occurredAt ? new Date(listNavigationSyncStatus.occurredAt).toLocaleTimeString() : 'ahora'}.`}
-              </p>
-            )}
           </div>
         )}
 

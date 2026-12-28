@@ -39,6 +39,42 @@ body.browser-viewport-overlay {
   background: transparent;
 }
 
+.browser-chrome-header {
+  isolation: isolate;
+  position: relative;
+}
+
+.browser-chrome-header::before {
+  position: absolute;
+  z-index: 2;
+  inset: -18px -8px;
+  background:
+    radial-gradient(
+      ellipse at 50% 0%,
+      color-mix(in srgb, var(--cinematic-top) 38%, transparent) 0%,
+      transparent 76%
+    ),
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--cinematic-top-left) 32%, transparent) 0%,
+      color-mix(in srgb, var(--cinematic-left) 24%, transparent) 23%,
+      color-mix(in srgb, var(--cinematic-top) 30%, transparent) 50%,
+      color-mix(in srgb, var(--cinematic-right) 24%, transparent) 77%,
+      color-mix(in srgb, var(--cinematic-top-right) 32%, transparent) 100%
+    );
+  content: '';
+  filter: blur(20px);
+  mix-blend-mode: screen;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+  -webkit-app-region: no-drag;
+}
+
+.browser-chrome-header.has-cinematic-light::before {
+  opacity: 0.9;
+}
+
 button,
 input {
   font: inherit;

@@ -1,4 +1,5 @@
 import type { ElectronAPI } from '@electron-toolkit/preload'
+import type { CinematicLightingState } from '../shared/cinematic-lighting'
 
 export interface BrowserTab {
   id: string
@@ -796,6 +797,9 @@ export interface BrowserAPI extends SavedTabGroupsBarSettingsAPI {
   onSiteSecurityUpdated: (callback: (tabId: string) => void) => () => void
   onOrganizationUpdated: (callback: (organization: BrowserOrganization) => void) => () => void
   onTabAudioUpdated: (callback: (state: BrowserTabAudioState) => void) => () => void
+  onCinematicLightingUpdated: (
+    callback: (tabId: string, state: CinematicLightingState | null) => void
+  ) => () => void
   onTabGroupsUpdated: (callback: (groups: TabGroup[]) => void) => () => void
   onPersistenceError: (callback: (message: string) => void) => () => void
   onAutoplayRestoreError: (callback: (message: string) => void) => () => void

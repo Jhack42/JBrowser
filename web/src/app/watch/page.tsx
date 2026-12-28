@@ -34,6 +34,7 @@ import StreamUrlLocalPlayer from "@/components/reproductor/videos/mp4/StreamUrlL
 import { useAuth } from "@/context/AuthContext";
 import { useMediaSession } from "@/hooks/useMediaSession";
 import { ThemeToaster } from "@/components/ThemeToaster";
+import { clearCinematicLighting, syncCinematicLighting } from "@/lib/cinematic-lighting";
 
 const VideoCardHorizontalWithPreview = dynamic(() => import("@/components/VideoCardHorizontalWithPreview"), { ssr: false });
 const ContenedorShorts = dynamic(() => import("@/components/modulos/watch/shorts/ContenedorShorts"), { ssr: false });
@@ -267,6 +268,12 @@ function WatchVideoPage({ id, urlParams, moviePublicId }: { id: string; urlParam
     bottomLeftColor: "rgb(37, 37, 37)",
     bottomRightColor: "rgb(39, 39, 39)",
   });
+
+  useEffect(() => {
+    syncCinematicLighting(cinematicState, playerType === "html5" && cinematicState.enabled);
+  }, [cinematicState, playerType]);
+
+  useEffect(() => clearCinematicLighting, []);
   const backendUrl = config.apiBaseUrl;
   const posterCacheKey = `watch:generated-poster:${id}`;
   const logThumb = (...args: unknown[]) => console.log("[thumb-flow][watch]", ...args);

@@ -28,6 +28,7 @@ import type {
   ElectronAuthUser,
   ElectronAuthUpdate
 } from './types'
+import type { CinematicLightingState } from '../shared/cinematic-lighting'
 
 const browser: BrowserAPI = {
   getSavedTabGroupsBarDisplay: () => ipcRenderer.invoke('browser:get-saved-groups-bar-display'),
@@ -231,6 +232,15 @@ const browser: BrowserAPI = {
       callback(state)
     ipcRenderer.on('browser:tab-audio-updated', listener)
     return () => ipcRenderer.removeListener('browser:tab-audio-updated', listener)
+  },
+  onCinematicLightingUpdated: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      tabId: string,
+      state: CinematicLightingState | null
+    ): void => callback(tabId, state)
+    ipcRenderer.on('browser:cinematic-lighting-updated', listener)
+    return () => ipcRenderer.removeListener('browser:cinematic-lighting-updated', listener)
   },
   onTabGroupsUpdated: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, groups: TabGroup[]): void =>

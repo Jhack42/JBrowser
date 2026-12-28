@@ -68,6 +68,11 @@ import type {
   TabGroupColor
 } from '../preload/types'
 import {
+  isCinematicLightingState,
+  isCinematicLightingUrl,
+  type CinematicLightingState
+} from '../shared/cinematic-lighting'
+import {
   BUILTIN_SEARCH_ENGINES,
   buildSearchUrl,
   DEFAULT_SEARCH_ENGINE_ID,
@@ -100,6 +105,9 @@ import {
 interface TabRecord {
   state: BrowserTab
   view?: WebContentsView
+  cinematicLightingState?: CinematicLightingState
+  failedNavigationUrl?: string
+  errorPageUrl?: string
   historyVisitId?: string
   historyEntryIndex?: number
   historyVisitUrl?: string
@@ -1193,6 +1201,44 @@ function updateTab(
   if (persist) persistSession(session)
 }
 
+function clearCinematicLighting(session: WindowSession, tab: TabRecord): void {
+  if (!tab.cinematicLightingState) return
+  tab.cinematicLightingState = undefined
+  if (!session.window.isDestroyed()) {
+    session.window.webContents.send('browser:cinematic-lighting-updated', tab.state.id, null)
+  }
+}
+
+function handleCinematicLightingMessage(event: Electron.IpcMainEvent, payload: unknown): void {
+  const owner = viewOwners.get(event.sender.id)
+  const frame = event.senderFrame
+  if (!owner || !frame || frame !== event.sender.mainFrame) return
+
+  const tab = [...owner.tabs.values()].find((candidate) => candidate.view?.webContents === event.sender)
+  if (!tab) return
+  if (!isCinematicLightingUrl(frame.url)) {
+    console.warn('Se rechazó iluminación cinematográfica desde un origen no autorizado.')
+    return
+  }
+  if (payload === null) {
+    clearCinematicLighting(owner, tab)
+    return
+  }
+  if (!isCinematicLightingState(payload)) {
+    console.warn('Se rechazó un estado de iluminación cinematográfica no válido.')
+    return
+  }
+  if (!payload.enabled) {
+    clearCinematicLighting(owner, tab)
+    return
+  }
+
+  tab.cinematicLightingState = payload
+  if (!owner.window.isDestroyed()) {
+    owner.window.webContents.send('browser:cinematic-lighting-updated', tab.state.id, payload)
+  }
+}
+
 function updateTabAudioState(
   session: WindowSession,
   tab: TabRecord,
@@ -1952,6 +1998,9 @@ function isPersistentYoutubePlayerUrl(value: string): boolean {
 function getTabUrl(tab: TabRecord): string {
   const contents = tab.view?.webContents
   if (contents && !contents.isDestroyed()) {
+    if (contents.getURL() === tab.errorPageUrl && tab.failedNavigationUrl) {
+      return tab.failedNavigationUrl
+    }
     const url = contents.getURL()
     if (url) return url
   }
@@ -2469,6 +2518,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
   contents.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
     const owner = getOwner()
     if (isMainFrame && !isInPlace) {
+      clearCinematicLighting(owner, tab)
       validatedOrigins.delete(contents.id)
       certificateFailures.delete(contents.id)
     }
@@ -2539,6 +2589,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
   contents.once('destroyed', () => {
     removeAudioListeners()
     const owner = getOwner()
+    clearCinematicLighting(owner, tab)
     viewOwners.delete(contents.id)
     certificateFailures.delete(contents.id)
     validatedOrigins.delete(contents.id)
@@ -2552,6 +2603,10 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     if (!isMainFrame) return
     navigationVersion += 1
     cancelFaviconFallback()
+    if (navigationUrl !== tab.errorPageUrl) {
+      tab.failedNavigationUrl = undefined
+      tab.errorPageUrl = undefined
+    }
     if (!isInPlace) {
       tab.historyVisitId = undefined
       tab.historyEntryIndex = undefined
@@ -2572,16 +2627,43 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
   contents.on('did-start-loading', () => {
     if (isCurrentView()) updateTab(getOwner(), tab, { loading: true })
   })
+  contents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isCurrentView() || !isMainFrame || errorCode === -3 || !isHttpUrl(validatedURL)) return
+
+    const owner = getOwner()
+    const errorPage = createNavigationErrorPage(validatedURL, errorDescription)
+    const errorPageUrl = `data:text/html;charset=utf-8,${encodeURIComponent(errorPage)}`
+    tab.failedNavigationUrl = validatedURL
+    tab.errorPageUrl = errorPageUrl
+    updateTab(owner, tab, {
+      url: validatedURL,
+      title: 'No se puede acceder a este sitio web',
+      loading: false,
+      canGoBack: contents.navigationHistory.canGoBack(),
+      canGoForward: contents.navigationHistory.canGoForward()
+    })
+    void contents.loadURL(errorPageUrl).catch((error: unknown) => {
+      if (tab.errorPageUrl !== errorPageUrl) return
+      console.error('No se pudo mostrar la página de error de navegación:', error)
+      tab.failedNavigationUrl = undefined
+      tab.errorPageUrl = undefined
+      updateTab(owner, tab, { loading: false })
+    })
+  })
   contents.on('did-stop-loading', () => {
     const owner = getOwner()
-    recordLocalHistoryVisit(tab, contents.getURL())
+    const currentUrl = contents.getURL()
+    const showingErrorPage = currentUrl === tab.errorPageUrl
+    if (!showingErrorPage) recordLocalHistoryVisit(tab, currentUrl)
     if (tab.reloadingTimelineNavigation) {
       tab.reloadingTimelineNavigation = false
       tab.manualReloadPending = false
-      recordHistoryActivity(owner, 'page_reloaded', tab, {
-        url: contents.getURL(),
-        title: contents.getTitle() || tab.state.title
-      })
+      if (!showingErrorPage) {
+        recordHistoryActivity(owner, 'page_reloaded', tab, {
+          url: currentUrl,
+          title: contents.getTitle() || tab.state.title
+        })
+      }
     }
     if (isCurrentView()) {
       updateTab(owner, tab, {
@@ -2619,6 +2701,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     }, 350)
   })
   contents.on('did-navigate', (_event, url) => {
+    if (contents.getURL() === tab.errorPageUrl) return
     if (tab.restoringTimelineNavigation || tab.restoringTimelineUrl !== undefined) {
       recordLocalHistoryVisit(tab, url)
       return
@@ -2636,6 +2719,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     if (owner.activeTabId === tab.state.id) broadcastHomeTabPlaybackActivity(owner, url)
   })
   contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+    if (contents.getURL() === tab.errorPageUrl) return
     if (tab.restoringTimelineNavigation || tab.restoringTimelineUrl !== undefined) return
     if (isMainFrame) {
       const entryIndex = contents.navigationHistory.getActiveIndex()
@@ -2666,6 +2750,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     }
   })
   contents.on('did-finish-load', () => {
+    if (contents.getURL() === tab.errorPageUrl) return
     const restoringTimelineNavigation =
       tab.restoringTimelineNavigation || tab.restoringTimelineUrl !== undefined
     if (restoringTimelineNavigation) {
@@ -2679,7 +2764,7 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
     recordHistoryVisit(tab, contents.getURL(), navigationSource)
   })
   contents.on('page-title-updated', (_event, title) => {
-    if (!isCurrentView() || !title) return
+    if (!isCurrentView() || !title || contents.getURL() === tab.errorPageUrl) return
     updateTab(getOwner(), tab, { title })
     if (tab.historyVisitId) {
       getBrowserHistoryStore().updateVisitTitle(tab.historyVisitId, title)
@@ -2705,7 +2790,8 @@ function createView(session: WindowSession, tab: TabRecord): WebContentsView {
       !isHttpUrl(url) &&
       !isHistoryUrl(url) &&
       !isHomeUrl(url) &&
-      !isSettingsUrl(url)
+      !isSettingsUrl(url) &&
+      url !== tab.errorPageUrl
     ) {
       event.preventDefault()
     }
@@ -2984,6 +3070,65 @@ function deduplicateTimelineNavigationEvents(events: RemoteHistoryEvent[]): Remo
   return uniqueEvents.reverse()
 }
 
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }
+    return entities[character]!
+  })
+}
+
+function createNavigationErrorPage(url: string, errorDescription: string): string {
+  const host = new URL(url).hostname
+  const errorCode = errorDescription.replace(/^net::/, '')
+  const diagnosticCode =
+    errorCode === 'ERR_NAME_NOT_RESOLVED' ? 'DNS_PROBE_FINISHED_NXDOMAIN' : errorCode
+  const details =
+    errorCode === 'ERR_NAME_NOT_RESOLVED'
+      ? `Comprueba si hay un error de escritura en ${escapeHtml(host)}.`
+      : `No se pudo cargar ${escapeHtml(host)}. Comprueba tu conexión e inténtalo de nuevo.`
+
+  return `<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>No se puede acceder a este sitio web</title>
+  <style>
+    :root { color-scheme: dark; font-family: Arial, sans-serif; background: #202124; color: #e8eaed; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; padding: min(17vh, 130px) 28px 48px; }
+    main { width: min(100%, 465px); margin: 0 auto; }
+    svg { display: block; width: 28px; height: 32px; margin-bottom: 38px; color: #9aa0a6; }
+    h1 { margin: 0 0 16px; font-size: 24px; font-weight: 500; line-height: 1.35; }
+    p { margin: 0 0 14px; color: #9aa0a6; font-size: 13px; line-height: 1.55; }
+    .code { margin-top: 20px; font-size: 11px; }
+    a { display: inline-block; margin-top: 28px; padding: 11px 20px; border-radius: 20px; background: #8ab4f8; color: #202124; font-size: 13px; text-decoration: none; }
+    a:hover { background: #aecbfa; }
+    a:focus-visible { outline: 2px solid #e8eaed; outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main>
+    <svg aria-hidden="true" viewBox="0 0 28 32" fill="none">
+      <path d="M3 1.5h15l7 7V30H3z" stroke="currentColor" stroke-width="2"/>
+      <path d="M18 2v7h7M9 19h.01M19 19h.01M9 24c2-3 8-3 10 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+    <h1>No se puede acceder a este sitio web</h1>
+    <p>${details}</p>
+    <p>Si está escrito correctamente, prueba a ejecutar el diagnóstico de red de Windows.</p>
+    <p class="code">${escapeHtml(diagnosticCode)}</p>
+    <a href="${escapeHtml(url)}" onclick="window.location.replace(this.href); return false;">Volver a cargar</a>
+  </main>
+</body>
+</html>`
+}
+
 function sameNavigationUrl(left: string, right: string): boolean {
   const normalizedLeft = normalizeNavigationUrl(left)
   return normalizedLeft !== undefined && normalizedLeft === normalizeNavigationUrl(right)
@@ -3112,7 +3257,9 @@ function recreateTabView(session: WindowSession, tab: TabRecord): void {
   const oldContents = oldView.webContents
   const entries = oldContents.navigationHistory.getAllEntries()
   const activeIndex = oldContents.navigationHistory.getActiveIndex()
-  const currentUrl = oldContents.getURL()
+  const failedNavigationUrl =
+    oldContents.getURL() === tab.errorPageUrl ? tab.failedNavigationUrl : undefined
+  const currentUrl = failedNavigationUrl ?? oldContents.getURL()
   if (isHttpUrl(currentUrl) && currentUrl !== tab.state.url) {
     updateTab(session, tab, { url: currentUrl })
   }
@@ -3150,6 +3297,13 @@ function recreateTabView(session: WindowSession, tab: TabRecord): void {
 
   if (internalPageUrl) {
     void newView.webContents.loadURL(internalPageUrl).catch(reportFailure)
+    return
+  }
+
+  if (failedNavigationUrl) {
+    void newView.webContents.loadURL(failedNavigationUrl).catch((error: unknown) => {
+      if (!tab.errorPageUrl) reportFailure(error)
+    })
     return
   }
 
@@ -3201,6 +3355,8 @@ async function navigate(session: WindowSession, tabId: string, input: string): P
   const url = resolveAddress(input, session)
   tab.restoringTimelineNavigation = false
   tab.restoringTimelineUrl = undefined
+  tab.failedNavigationUrl = undefined
+  tab.errorPageUrl = undefined
   markManualTimelineNavigation(tab)
   if (tab.view?.webContents.isDestroyed()) tab.view = undefined
   const view = tab.view ?? createView(session, tab)
@@ -3216,6 +3372,7 @@ async function navigate(session: WindowSession, tabId: string, input: string): P
     clearTimelineNavigationSource(tab)
     recordHistoryVisit(tab, view.webContents.getURL(), navigationSource)
   } catch (error) {
+    if (tab.errorPageUrl) return
     updateTab(session, tab, { loading: false })
     throw error
   }
@@ -3366,6 +3523,8 @@ function createRestoredWindows(state?: PersistedBrowserState): void {
     createWindow(state, windowState, false)
   }
 }
+
+ipcMain.on('browser:cinematic-lighting', handleCinematicLightingMessage)
 
 ipcMain.handle('browser:get-tabs', (event) => {
   return getOrganization(getSession(event.sender.id))
@@ -5378,7 +5537,20 @@ ipcMain.handle(
     }
     if (action === 'reload') {
       markManualPageReload(tab)
-      contents.reload()
+      if (tab.failedNavigationUrl) {
+        const failedUrl = tab.failedNavigationUrl
+        tab.failedNavigationUrl = undefined
+        tab.errorPageUrl = undefined
+        void contents
+          .executeJavaScript(`window.location.replace(${JSON.stringify(failedUrl)})`)
+          .catch((error: unknown) => {
+            if (tab.errorPageUrl) return
+            console.error('No se pudo volver a cargar la página:', error)
+            updateTab(getSession(event.sender.id), tab, { loading: false })
+          })
+      } else {
+        contents.reload()
+      }
     }
     if (action === 'stop') contents.stop()
   }

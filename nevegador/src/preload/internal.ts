@@ -14,6 +14,8 @@ import type {
   ElectronAuthUpdate,
   BrowserSettingsAPI
 } from './types'
+import type { CinematicLightingState } from '../shared/cinematic-lighting'
+import { isCinematicLightingUrl } from '../shared/cinematic-lighting'
 
 document.addEventListener('fullscreenchange', () => {
   ipcRenderer.send('browser:player-fullscreen-state', document.fullscreenElement !== null)
@@ -187,6 +189,11 @@ const browserPersistentWallpaper: BrowserPersistentWallpaperAPI = {
 }
 
 const currentUrl = new URL(window.location.href)
+const isCinematicLightingSite = window.top === window && isCinematicLightingUrl(currentUrl.href)
+const browserCinematicLighting = {
+  setState: (state: CinematicLightingState | null): void =>
+    ipcRenderer.send('browser:cinematic-lighting', state)
+}
 const isPersistentWallpaperPlayerPage =
   window.top === window &&
   currentUrl.protocol === 'navegador:' &&
@@ -204,7 +211,11 @@ const isTopLevelInternalPage =
   !currentUrl.search &&
   !currentUrl.hash
 
-if (isPersistentWallpaperPlayerPage && process.contextIsolated) {
+if (isCinematicLightingSite && process.contextIsolated) {
+  contextBridge.exposeInMainWorld('browserCinematicLighting', browserCinematicLighting)
+} else if (isCinematicLightingSite) {
+  Object.assign(window, { browserCinematicLighting })
+} else if (isPersistentWallpaperPlayerPage && process.contextIsolated) {
   contextBridge.exposeInMainWorld('browserPersistentWallpaper', browserPersistentWallpaper)
 } else if (isPersistentWallpaperPlayerPage) {
   Object.assign(window, { browserPersistentWallpaper })

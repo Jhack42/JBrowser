@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "YouTube Music",
+  "short_name": "YT Music",
+  "description": "Reproduce tu música favorita.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#030303",
+  "theme_color": "#030303",
+  "icons": [
+    {
+      "src": "/f4ce6b8ff808408fb9909f6fb8f61cd9.png",
+      "sizes": "144x144",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

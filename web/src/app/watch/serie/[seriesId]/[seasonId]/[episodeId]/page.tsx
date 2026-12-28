@@ -8,6 +8,7 @@ import { usePersistentSeriePlayer } from '@/components/reproductor/serie/Persist
 import { useAuth } from '@/context/AuthContext';
 import { config, normalizeMinioUrl } from '@/lib/config';
 import { useMediaSession } from '@/hooks/useMediaSession';
+import { clearCinematicLighting, syncCinematicLighting } from '@/lib/cinematic-lighting';
 import { ChevronLeft, Play, Bookmark, Share2, ThumbsUp, ThumbsDown, X, ChevronDown, ArrowDownUp } from 'lucide-react';
 import Link from 'next/link';
 
@@ -158,6 +159,13 @@ function WatchEpisodeView({ params }: { params: { seriesId: string; seasonId: st
     sourceWidth: 0,
     sourceHeight: 0,
   });
+
+  useEffect(() => {
+    const lightingEnabled = playerType === 'stream-url-local' && cinematicState.enabled;
+    syncCinematicLighting(cinematicState, lightingEnabled);
+  }, [cinematicState, playerType]);
+
+  useEffect(() => clearCinematicLighting, []);
 
   const mediaTitle = episodeData
     ? `${episodeData.season.series.title} - E${episodeData.episodeNumber}: ${episodeData.title}`

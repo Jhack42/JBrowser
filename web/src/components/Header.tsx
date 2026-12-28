@@ -53,6 +53,11 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
   return (
     <>
       <header
+        style={
+          isWatchPage
+            ? { background: "var(--cinematic-header-background, transparent)" }
+            : undefined
+        }
         className={`
         fixed
         top-0

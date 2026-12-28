@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties
+} from 'react'
 import { AlertCircle } from 'lucide-react'
 import type {
   AdBlockSettings,
@@ -13,6 +21,7 @@ import type {
   TabGroup,
   BrowserWorkspace
 } from '../../preload/types'
+import type { CinematicLightingState } from '../../shared/cinematic-lighting'
 import BrowserViewport, { type BookmarkItem } from './components/browser/BrowserViewport'
 import SavedTabGroupsBar from './components/browser/SavedTabGroupsBar'
 import {
@@ -33,6 +42,17 @@ const IMPORTED_HISTORY_KEY = 'navegador.imported-history'
 const TOTAL_HISTORY_LIMIT = 20_000
 const HISTORY_MIGRATION_KEY = 'navegador.history-migrated'
 const HOME_BACKGROUND_KEY = 'navegador.background'
+
+type CinematicChromeStyle = CSSProperties & {
+  '--cinematic-left': string
+  '--cinematic-right': string
+  '--cinematic-top': string
+  '--cinematic-bottom': string
+  '--cinematic-top-left': string
+  '--cinematic-top-right': string
+  '--cinematic-bottom-left': string
+  '--cinematic-bottom-right': string
+}
 
 function readItems(key: string): BookmarkItem[] {
   try {
@@ -70,6 +90,9 @@ function mergeHistory(live: BookmarkItem[], imported: BookmarkItem[]): BookmarkI
 function App(): React.JSX.Element {
   const [tabs, setTabs] = useState<BrowserTab[]>([])
   const [groups, setGroups] = useState<TabGroup[]>([])
+  const [cinematicLightingByTabId, setCinematicLightingByTabId] = useState<
+    Record<string, CinematicLightingState>
+  >({})
   const [activeTabId, setActiveTabId] = useState('')
   const [internalPage, setInternalPage] = useState<string | null>(null)
   const [storeInstallRequest, setStoreInstallRequest] = useState(0)
@@ -103,6 +126,21 @@ function App(): React.JSX.Element {
   const [activeWorkspace, setActiveWorkspace] = useState<BrowserWorkspace | null>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeTabId), [tabs, activeTabId])
+  const activeCinematicLighting = cinematicLightingByTabId[activeTabId]
+  const chromeStyle = useMemo<CinematicChromeStyle>(
+    () => ({
+      ...getAppearanceCssVariables(appearanceSettings),
+      '--cinematic-left': activeCinematicLighting?.leftColor ?? 'rgb(23, 24, 26)',
+      '--cinematic-right': activeCinematicLighting?.rightColor ?? 'rgb(23, 24, 26)',
+      '--cinematic-top': activeCinematicLighting?.topColor ?? 'rgb(23, 24, 26)',
+      '--cinematic-bottom': activeCinematicLighting?.bottomColor ?? 'rgb(23, 24, 26)',
+      '--cinematic-top-left': activeCinematicLighting?.topLeftColor ?? 'rgb(23, 24, 26)',
+      '--cinematic-top-right': activeCinematicLighting?.topRightColor ?? 'rgb(23, 24, 26)',
+      '--cinematic-bottom-left': activeCinematicLighting?.bottomLeftColor ?? 'rgb(23, 24, 26)',
+      '--cinematic-bottom-right': activeCinematicLighting?.bottomRightColor ?? 'rgb(23, 24, 26)'
+    }),
+    [activeCinematicLighting, appearanceSettings]
+  )
   const viewportOverlay = Boolean(internalPage && activeTab?.url && !menuOpen)
   const activeTabIsHome = activeTab?.url === 'navegador://home'
 
@@ -427,6 +465,17 @@ function App(): React.JSX.Element {
 
     const removeCreatedListener = window.browser.onTabCreated(updateTab)
     const removeUpdatedListener = window.browser.onTabUpdated(updateTab)
+    const removeCinematicLightingListener = window.browser.onCinematicLightingUpdated(
+      (tabId, state) => {
+        setCinematicLightingByTabId((current) => {
+          if (state) return { ...current, [tabId]: state }
+          if (!(tabId in current)) return current
+          const updated = { ...current }
+          delete updated[tabId]
+          return updated
+        })
+      }
+    )
     const removeOrganizationListener = window.browser.onOrganizationUpdated((organization) => {
       applyOrganization(organization)
       if (!organization.workspaceId) return
@@ -568,6 +617,7 @@ function App(): React.JSX.Element {
       active = false
       removeCreatedListener()
       removeUpdatedListener()
+      removeCinematicLightingListener()
       removeOrganizationListener()
       removeAudioListener()
       removeDownloadListener()
@@ -781,10 +831,10 @@ function App(): React.JSX.Element {
   return (
     <div
       className={`flex h-full w-full flex-col ${viewportOverlay ? 'bg-transparent' : 'bg-[#202124]'}`}
-      style={getAppearanceCssVariables(appearanceSettings)}
+      style={chromeStyle}
     >
       <header
-        className={`z-[1] flex-none ${browserFullscreen || playerFullscreen ? 'hidden' : ''}`}
+        className={`browser-chrome-header z-[1] flex-none ${activeCinematicLighting ? 'has-cinematic-light' : ''} ${browserFullscreen || playerFullscreen ? 'hidden' : ''}`}
       >
         <TabBar
           activeTabId={activeTabId}

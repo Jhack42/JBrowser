@@ -7,10 +7,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Environment
+import com.example.myapplication.auth.AuthRepository
 import com.example.myapplication.browser.model.BrowserBookmark
 import com.example.myapplication.browser.model.DownloadEntry
 import com.example.myapplication.browser.model.HistoryEntry
 import com.example.myapplication.browser.model.HistoryPage
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -18,6 +21,8 @@ class BrowserRepository(context: Context) {
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences("jbrowser", Context.MODE_PRIVATE)
     private val historyDatabase = BrowserHistoryDatabase(appContext)
+    private val authRepository = AuthRepository(appContext)
+    private val historySyncMutex = Mutex()
 
     init {
         migrateLegacyHistory()
@@ -65,6 +70,18 @@ class BrowserRepository(context: Context) {
             BrowserHistoryDatabase.TABLE_NAME,
             null,
             historyValues(entry),
+        )
+    }
+
+    suspend fun syncHistoryVisit(
+        sessionId: String,
+        windowId: String,
+        tabId: String,
+        entryId: String,
+        entry: HistoryEntry,
+    ) = historySyncMutex.withLock {
+        authRepository.recordHistoryVisit(
+            sessionId, windowId, tabId, entryId, entry.url, entry.title, entry.visitedAt,
         )
     }
 

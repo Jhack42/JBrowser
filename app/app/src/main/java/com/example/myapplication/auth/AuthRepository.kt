@@ -16,6 +16,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
@@ -120,6 +122,50 @@ class AuthRepository(context: Context) {
     }
 
     suspend fun registerDevice(token: String) = withContext(Dispatchers.IO) {
+        val device = deviceRegistrationRequest()
+        val installationId = device.getString("installationId")
+        val response = request(
+            "POST",
+            MOBILE_DEVICE_REGISTRATION_PATH,
+            token,
+            device,
+        )
+        val registeredId = response.optString("installationId")
+        if (registeredId != installationId) {
+            throw IOException("El servidor no confirmó el registro de este dispositivo")
+        }
+    }
+
+    suspend fun recordHistoryVisit(
+        sessionId: String,
+        windowId: String,
+        tabId: String,
+        entryId: String,
+        url: String,
+        title: String,
+        visitedAt: Long,
+    ) = withContext(Dispatchers.IO) {
+        val token = readToken() ?: return@withContext
+        val device = deviceRegistrationRequest()
+        val occurredAt = Instant.ofEpochMilli(visitedAt).atOffset(ZoneOffset.UTC).toString()
+        request(
+            "POST",
+            APP_HISTORY_VISITS_PATH,
+            token,
+            JSONObject()
+                .put("device", device)
+                .put("sessionId", sessionId)
+                .put("windowId", windowId)
+                .put("tabId", tabId)
+                .put("entryId", entryId)
+                .put("url", url)
+                .put("title", title.trim().takeUnless { it.isEmpty() || it == "Cargando…" } ?: url)
+                .put("occurredAt", occurredAt)
+                .put("utcOffsetMinutes", TimeZone.getDefault().getOffset(visitedAt) / 60_000),
+        )
+    }
+
+    private suspend fun deviceRegistrationRequest(): JSONObject {
         val installationId = installationId()
         val manufacturer = Build.MANUFACTURER.orEmpty().trim()
         val model = Build.MODEL.orEmpty().trim()
@@ -137,23 +183,14 @@ class AuthRepository(context: Context) {
         } catch (exception: android.content.pm.PackageManager.NameNotFoundException) {
             throw IOException("No se pudo identificar la versión instalada de JBrowser", exception)
         }
-        val response = request(
-            "POST",
-            MOBILE_DEVICE_REGISTRATION_PATH,
-            token,
-            JSONObject()
-                .put("installationId", installationId)
-                .put("deviceName", deviceName)
-                .put("platform", "android")
-                .put("osVersion", osVersion)
-                .put("appVersion", appVersion)
-                .put("locale", Locale.getDefault().toLanguageTag().take(35))
-                .put("timezoneId", TimeZone.getDefault().id.take(64)),
-        )
-        val registeredId = response.optString("installationId")
-        if (registeredId != installationId) {
-            throw IOException("El servidor no confirmó el registro de este dispositivo")
-        }
+        return JSONObject()
+            .put("installationId", installationId)
+            .put("deviceName", deviceName)
+            .put("platform", "android")
+            .put("osVersion", osVersion)
+            .put("appVersion", appVersion)
+            .put("locale", Locale.getDefault().toLanguageTag().take(35))
+            .put("timezoneId", TimeZone.getDefault().id.take(64))
     }
 
     suspend fun storeToken(token: String) = withContext(Dispatchers.IO) {
@@ -277,6 +314,7 @@ class AuthRepository(context: Context) {
         const val BASE_URL = "https://jbrowser.jakdev.com"
         const val MOBILE_AUTH_PATH = "/api/mobile/auth"
         const val MOBILE_DEVICE_REGISTRATION_PATH = "/api/mobile/devices/register"
+        const val APP_HISTORY_VISITS_PATH = "/api/app/history/visits"
         const val TOKEN_KEY = "session_token"
         const val IV_LENGTH = 12
         const val TAG_LENGTH_BITS = 128

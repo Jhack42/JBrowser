@@ -16,6 +16,7 @@ import {
 import { randomUUID } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'fs'
 import { isAbsolute, join, relative, resolve } from 'path'
+import { hostname } from 'os'
 import { pathToFileURL } from 'url'
 import { electronApp, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -223,7 +224,7 @@ function registerJBrowserProtocolClient(): void {
 function broadcastElectronAuthUpdate(update: ElectronAuthUpdate): void {
   if (update.user && electronAuthService && browserHistoryStore) {
     void electronAuthService
-      .setHistoryInteractionTracking(
+      .registerHistoryDevice(
         getHistoryDeviceInfo(browserHistoryStore.getInstallationId()),
         browserHistoryStore.isInteractionTrackingEnabled()
       )
@@ -1284,9 +1285,13 @@ async function clearRemoteHistory(store: BrowserHistoryStore): Promise<void> {
 function getHistoryDeviceInfo(installationId: string): BrowserHistoryDeviceInfo {
   const platform =
     process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux'
+  const machineName = hostname().trim()
   return {
     installationId,
-    deviceName: `JBrowser (${platform})`,
+    deviceName: (machineName ? `${machineName} (${platform})` : `JBrowser (${platform})`).slice(
+      0,
+      120
+    ),
     platform,
     osVersion: process.getSystemVersion(),
     appVersion: app.getVersion(),
@@ -3084,7 +3089,7 @@ ipcMain.handle('history:set-interaction-tracking', async (event, enabled: boolea
   }
   const store = getBrowserHistoryStore()
   if (electronAuthService) {
-    await electronAuthService.setHistoryInteractionTracking(
+    await electronAuthService.registerHistoryDevice(
       getHistoryDeviceInfo(store.getInstallationId()),
       enabled
     )
@@ -4425,7 +4430,7 @@ app.whenReady().then(async () => {
   try {
     if (electronAuthService.getUser()) {
       void electronAuthService
-        .setHistoryInteractionTracking(
+        .registerHistoryDevice(
           getHistoryDeviceInfo(browserHistoryStore.getInstallationId()),
           browserHistoryStore.isInteractionTrackingEnabled()
         )

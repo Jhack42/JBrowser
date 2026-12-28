@@ -10,8 +10,10 @@ The backend is published at `https://jbrowser.jakdev.com`; production API
 requests use that HTTPS origin, while the backend service listens internally on
 port `9013`. The renderer Content Security Policy permits connections to this
 origin. Electron account history is associated with a random per-install
-device ID and synced when an authenticated session is available. Offline events
-remain in the local profile and are retried on app startup or subsequent activity.
+device ID and synced when an authenticated session is available. The desktop
+registers that device after login and when restoring a saved session, using the
+machine name and platform as its account label. Offline events remain in the
+local profile and are retried on app startup or subsequent activity.
 
 The browser logo source is [`doc/Logo.png`](doc/Logo.png). The Electron window
 and platform installers use generated copies in `resources/icon.png`,

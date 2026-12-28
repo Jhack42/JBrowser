@@ -197,6 +197,13 @@ The migrated endpoints are:
 - Authenticated Android device linking at `POST /api/mobile/devices/register`.
   The app creates a random installation ID, registers after login/session restore,
   and can retry from Settings; each account can have multiple linked devices.
+- Android browser history uses `POST /api/app/history/visits` with the same
+  Bearer session and installation ID. Each request includes app session, window,
+  tab, visit, URL/title, and visit timestamp IDs; the controller writes both the
+  navigation entry and its activity event so Android visits use the existing
+  browser-history schema. `GET /api/app/history/visits?installationId=<UUID>`
+  returns visits for that linked Android device. Private/incognito visits are
+  not sent.
 - `POST /api/auth/forgot-password`, `GET /api/auth/validate-reset-token`,
   `POST /api/auth/reset-password`, and authenticated `POST /api/auth/set-password`
 - Mobile password recovery at `POST /api/mobile/auth/forgot-password`,

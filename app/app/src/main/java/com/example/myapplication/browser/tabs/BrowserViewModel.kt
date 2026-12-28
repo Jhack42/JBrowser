@@ -1,32 +1,41 @@
 package com.example.myapplication.browser.tabs
 
 import android.app.Application
-import android.os.Bundle
-import android.webkit.WebView
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.PixelCopy
 import android.view.Window
+import android.webkit.WebView
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.myapplication.browser.data.BrowserRepository
-import com.example.myapplication.browser.navigation.resolveAddress
 import com.example.myapplication.browser.model.BrowserBookmark
 import com.example.myapplication.browser.model.BrowserTab
 import com.example.myapplication.browser.model.BrowserTabGroup
 import com.example.myapplication.browser.model.BrowserUiState
 import com.example.myapplication.browser.model.DownloadEntry
 import com.example.myapplication.browser.model.HistoryEntry
+import com.example.myapplication.browser.navigation.resolveAddress
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
 
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = BrowserRepository(application)
     private val webViewStates = mutableMapOf<Long, Bundle>()
     private val activeHistoryVisitIds = mutableMapOf<Long, Long>()
+    private val activeHistoryVisitUrls = mutableMapOf<Long, String>()
+    private val historySessionId = UUID.randomUUID().toString()
+    private val historyWindowId = UUID.randomUUID().toString()
+    private val historyTabIds = mutableMapOf<Long, String>()
     private var historyQuery = ""
     private var historyOffset = 0
     private val _uiState = MutableStateFlow(BrowserUiState(themeMode = repository.themeMode(), dynamicColor = repository.dynamicColor(), javaScriptEnabled = repository.javaScriptEnabled()))
@@ -108,6 +117,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         webViewStates.remove(id)
         activeHistoryVisitIds.remove(id)
+        activeHistoryVisitUrls.remove(id)
+        historyTabIds.remove(id)
         refreshBookmarkState()
     }
 
@@ -128,6 +139,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun goHome() {
         val activeTabId = _uiState.value.activeTabId
         activeHistoryVisitIds.remove(activeTabId)
+        activeHistoryVisitUrls.remove(activeTabId)
         _uiState.update { state -> state.copy(tabs = state.tabs.map { if (it.id == state.activeTabId) it.copy(url = "", title = "Nueva pestaña", progress = 0, isLoading = false, canGoBack = false, canGoForward = false, faviconUrl = null) else it }) }
         _isBookmarked.value = false
     }
@@ -152,7 +164,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         else if (loading && updatedUrl != tab.url) "Cargando…"
                         else tab.title
                     val next = tab.copy(url = updatedUrl, title = nextTitle, progress = progress, isLoading = loading, canGoBack = canGoBack, canGoForward = canGoForward, faviconUrl = favicon)
-                    if (tab.isLoading && !loading && isWebUrl(updatedUrl)) finished = next
+                    val loadedUrlChanged = !loading &&
+                        isWebUrl(updatedUrl) &&
+                        activeHistoryVisitUrls.containsKey(tabId) &&
+                        activeHistoryVisitUrls[tabId] != updatedUrl
+                    if ((tab.isLoading && !loading && isWebUrl(updatedUrl)) || loadedUrlChanged) finished = next
                     else if (!loading && isWebUrl(updatedUrl) && activeHistoryVisitIds.containsKey(tabId)) {
                         metadataUpdate = next
                     }
@@ -163,13 +179,30 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         finished?.let {
             if (!it.isIncognito) {
                 val visitedAt = System.currentTimeMillis()
-                val id = repository.addHistory(
-                    HistoryEntry(0L, it.url, it.title, visitedAt, it.faviconUrl),
-                )
+                val entry = HistoryEntry(0L, it.url, it.title, visitedAt, it.faviconUrl)
+                val id = repository.addHistory(entry)
                 activeHistoryVisitIds[tabId] = id
+                activeHistoryVisitUrls[tabId] = it.url
                 refreshHistory()
+                val remoteTabId = historyTabIds.getOrPut(tabId) { UUID.randomUUID().toString() }
+                viewModelScope.launch {
+                    try {
+                        repository.syncHistoryVisit(
+                            historySessionId,
+                            historyWindowId,
+                            remoteTabId,
+                            UUID.randomUUID().toString(),
+                            entry,
+                        )
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (exception: Exception) {
+                        Log.e("BrowserViewModel", "No se pudo sincronizar la visita con el historial remoto", exception)
+                    }
+                }
             } else {
                 activeHistoryVisitIds.remove(tabId)
+                activeHistoryVisitUrls.remove(tabId)
             }
             if (_uiState.value.activeTabId == tabId) refreshBookmarkState()
         }

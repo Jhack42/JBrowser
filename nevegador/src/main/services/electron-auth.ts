@@ -309,7 +309,7 @@ export class ElectronAuthService {
     return response !== null
   }
 
-  async setHistoryInteractionTracking(
+  async registerHistoryDevice(
     device: BrowserHistoryDeviceInfo,
     enabled: boolean
   ): Promise<void> {
@@ -318,12 +318,13 @@ export class ElectronAuthService {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(device)
     })
-    if (!registered) return
-    await this.authenticatedRequest('/api/electron/history/devices/tracking', {
+    if (!registered) throw new Error('Inicia sesión para registrar este dispositivo en JBrowser.')
+    const tracking = await this.authenticatedRequest('/api/electron/history/devices/tracking', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ installationId: device.installationId, enabled })
     })
+    if (!tracking) throw new Error('No se pudo asociar la preferencia de historial al dispositivo.')
   }
 
   async getHistoryDevices(): Promise<RemoteHistoryDevice[] | null> {

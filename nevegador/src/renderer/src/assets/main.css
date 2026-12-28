@@ -40,39 +40,37 @@ body.browser-viewport-overlay {
 }
 
 .browser-chrome-header {
-  isolation: isolate;
   position: relative;
+  transition: background 180ms ease-out;
 }
 
-.browser-chrome-header::before {
-  position: absolute;
-  z-index: 2;
-  inset: -18px -8px;
+.browser-chrome-header.has-cinematic-light {
   background:
     radial-gradient(
-      ellipse at 50% 0%,
-      color-mix(in srgb, var(--cinematic-top) 38%, transparent) 0%,
-      transparent 76%
+      ellipse 58% 190% at 12% 0%,
+      color-mix(in srgb, var(--cinematic-top-left) 22%, transparent) 0%,
+      transparent 100%
+    ),
+    radial-gradient(
+      ellipse 56% 220% at 50% -30%,
+      color-mix(in srgb, var(--cinematic-top) 26%, transparent) 0%,
+      transparent 100%
+    ),
+    radial-gradient(
+      ellipse 58% 190% at 88% 0%,
+      color-mix(in srgb, var(--cinematic-top-right) 22%, transparent) 0%,
+      transparent 100%
     ),
     linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--cinematic-top-left) 32%, transparent) 0%,
-      color-mix(in srgb, var(--cinematic-left) 24%, transparent) 23%,
-      color-mix(in srgb, var(--cinematic-top) 30%, transparent) 50%,
-      color-mix(in srgb, var(--cinematic-right) 24%, transparent) 77%,
-      color-mix(in srgb, var(--cinematic-top-right) 32%, transparent) 100%
+      to bottom,
+      color-mix(in srgb, var(--cinematic-top) 8%, transparent) 0%,
+      transparent 100%
     );
-  content: '';
-  filter: blur(20px);
-  mix-blend-mode: screen;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 140ms ease;
-  -webkit-app-region: no-drag;
 }
 
-.browser-chrome-header.has-cinematic-light::before {
-  opacity: 0.9;
+.browser-chrome-header.has-cinematic-light > div,
+.browser-chrome-header.has-cinematic-light > section {
+  background-color: transparent;
 }
 
 button,

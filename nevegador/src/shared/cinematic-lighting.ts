@@ -55,7 +55,7 @@ export function isCinematicLightingUrl(value: string): boolean {
     return (
       url.protocol === 'http:' &&
       (url.hostname === 'localhost' || url.hostname === '127.0.0.1') &&
-      (url.port === '3000' || url.port === '3001')
+      (url.port === '3000' || url.port === '3001' || url.port === '3013')
     )
   } catch {
     return false

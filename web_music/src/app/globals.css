@@ -216,6 +216,7 @@ input[type="range"]:hover {
 	display: none;
 }
 
+.cinematic-light-active .app-header,
 .cinematic-light-active .app-sidebar {
 	background-color: transparent;
 }

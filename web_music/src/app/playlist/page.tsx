@@ -12,6 +12,7 @@ import { getLocalStreamUrl, getRecommendedMusicVideos, getVideoManifestUrl, type
 import { getMusicLikes } from "@/lib/music-like-service";
 import { normalizeMinioUrl } from "@/lib/config";
 import { getMyPlaylistVideos, getMyPlaylists, getPlaylistBySlug, getSelectedChannelId, type MusicPlaylistVideo } from "@/lib/playlist-service";
+import { clearCinematicLighting, createCinematicLightingState, syncCinematicLighting } from "@/lib/cinematic-lighting";
 
 type PlaylistView = {
 	nombre: string;
@@ -194,12 +195,39 @@ function PlaylistContent() {
 	const totalDuration = videos.reduce((total, video) => total + video.duracionSegundos, 0);
 
 	useEffect(() => {
-		if (!cover) return;
 		const rootStyle = document.documentElement.style;
 		const previousImage = rootStyle.getPropertyValue("--playlist-cover-image");
+		if (!cover) {
+			clearCinematicLighting();
+			return;
+		}
+
 		const coverUrl = new URL(cover, window.location.href).href;
 		rootStyle.setProperty("--playlist-cover-image", `url("${coverUrl}")`);
+		let active = true;
+		const image = new window.Image();
+		image.crossOrigin = "anonymous";
+		image.onload = () => {
+			if (!active) return;
+			try {
+				syncCinematicLighting(createCinematicLightingState(image));
+			} catch (error) {
+				console.warn("No se pudo analizar la portada para la iluminación cinematográfica:", error);
+				clearCinematicLighting();
+			}
+		};
+		image.onerror = () => {
+			if (!active) return;
+			console.warn("No se pudo cargar la portada para la iluminación cinematográfica.");
+			clearCinematicLighting();
+		};
+		image.src = coverUrl;
+
 		return () => {
+			active = false;
+			image.onload = null;
+			image.onerror = null;
+			clearCinematicLighting();
 			if (previousImage) {
 				rootStyle.setProperty("--playlist-cover-image", previousImage);
 			} else {

@@ -35,6 +35,7 @@ import Image from "next/image";
 import { usePlayer, type PlayerVideo } from "@/context/PlayerContext";
 import { getApiUrl, normalizeMinioUrl } from "@/lib/config";
 import { getSelectedChannelId } from "@/lib/playlist-service";
+import { clearCinematicLighting, syncCinematicLighting } from "@/lib/cinematic-lighting";
 
 function formatTime(seconds: number) {
 	const m = Math.floor(seconds / 60);
@@ -297,7 +298,6 @@ export default function Player() {
 	const [isMobileScreen, setIsMobileScreen] = useState(false);
 	const [thumbnailDimensions, setThumbnailDimensions] = useState<{ cover: string; ratio: number } | null>(null);
 	const isFullPlayer = pathname === "/watch" && !!currentVideo;
-	const isCinematicPlaybackPage = (pathname === "/watch" || pathname === "/playlist") && !!currentVideo;
 	const miniTransitionProgress = isVideoMiniPlayer ? videoMiniProgress : 0;
 
 	useEffect(() => {
@@ -372,7 +372,7 @@ export default function Player() {
 	}, [cinematicEnabled, isFullPlayer, isWideScreen]);
 
 	useEffect(() => {
-		if (!cinematicEnabled || !isCinematicPlaybackPage || !currentVideo || !isWideScreen) {
+		if (!cinematicEnabled || !isFullPlayer || !currentVideo || !isWideScreen) {
 			cinematicErrorLoggedRef.current = false;
 			return;
 		}
@@ -469,15 +469,16 @@ export default function Player() {
 		sampleFrame();
 		const intervalId = window.setInterval(sampleFrame, CINEMATIC_SAMPLE_INTERVAL_MS);
 		return () => window.clearInterval(intervalId);
-	}, [cinematicEnabled, currentVideo, isCinematicPlaybackPage, isWideScreen, videoElementRef]);
+	}, [cinematicEnabled, currentVideo, isFullPlayer, isWideScreen, videoElementRef]);
 
 	useEffect(() => {
-		if (!cinematicEnabled || !isCinematicPlaybackPage || !currentVideo || !isWideScreen) {
-			window.browserCinematicLighting?.setState(null);
+		if (pathname === "/playlist") return;
+		if (!cinematicEnabled || !isFullPlayer || !currentVideo || !isWideScreen) {
+			clearCinematicLighting();
 			return;
 		}
 
-		window.browserCinematicLighting?.setState({
+		syncCinematicLighting({
 			enabled: true,
 			mode: cinematicMode,
 			centerColor: mixColors(cinematicColors.left, cinematicColors.right),
@@ -490,9 +491,9 @@ export default function Player() {
 			bottomLeftColor: cinematicColors.bottomLeft,
 			bottomRightColor: cinematicColors.bottomRight,
 		});
-	}, [cinematicColors, cinematicEnabled, cinematicMode, currentVideo, isCinematicPlaybackPage, isWideScreen]);
+	}, [cinematicColors, cinematicEnabled, cinematicMode, currentVideo, isFullPlayer, isWideScreen, pathname]);
 
-	useEffect(() => () => window.browserCinematicLighting?.setState(null), []);
+	useEffect(() => clearCinematicLighting, []);
 
 	useEffect(() => {
 		const video = videoElementRef.current;

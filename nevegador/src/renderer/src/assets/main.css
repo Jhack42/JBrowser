@@ -79,15 +79,15 @@ body.browser-viewport-overlay {
   background-color: transparent;
 }
 
-.browser-chrome-header.has-cinematic-light.canvas-cinematic-light .tab-item {
+.browser-chrome-header.has-cinematic-light .tab-item {
   background-color: transparent;
 }
 
-.browser-chrome-header.has-cinematic-light.canvas-cinematic-light .tab-item:hover {
+.browser-chrome-header.has-cinematic-light .tab-item:hover {
   background-color: color-mix(in srgb, #242528 72%, transparent);
 }
 
-.browser-chrome-header.has-cinematic-light.canvas-cinematic-light .tab-item::after {
+.browser-chrome-header.has-cinematic-light .tab-item::after {
   background-color: transparent;
 }
 

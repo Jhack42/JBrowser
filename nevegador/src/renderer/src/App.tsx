@@ -89,6 +89,25 @@ function mergeHistory(live: BookmarkItem[], imported: BookmarkItem[]): BookmarkI
   )
 }
 
+function isWebMusicPlaylistUrl(value: string | undefined): boolean {
+  if (!value) return false
+  try {
+    const url = new URL(value)
+    const isLocalWebMusic =
+      url.protocol === 'http:' &&
+      (url.hostname === 'localhost' || url.hostname === '127.0.0.1') &&
+      url.port === '3013'
+    const isProductionWebMusic =
+      url.protocol === 'https:' && url.hostname === 'music.jakdev.com'
+    return (
+      (isLocalWebMusic || isProductionWebMusic) &&
+      (url.pathname === '/playlist' || url.pathname === '/playlist/')
+    )
+  } catch {
+    return false
+  }
+}
+
 function App(): React.JSX.Element {
   const [tabs, setTabs] = useState<BrowserTab[]>([])
   const [groups, setGroups] = useState<TabGroup[]>([])
@@ -131,6 +150,9 @@ function App(): React.JSX.Element {
   const viewportRef = useRef<HTMLDivElement>(null)
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeTabId), [tabs, activeTabId])
   const activeCinematicLighting = cinematicLightingByTabId[activeTabId]
+  const useCanvasCinematicLighting =
+    cinematicLightingRenderer === 'canvas' &&
+    !isWebMusicPlaylistUrl(activeTab?.url)
   const chromeStyle = useMemo<CinematicChromeStyle>(
     () => ({
       ...getAppearanceCssVariables(appearanceSettings),
@@ -875,9 +897,9 @@ function App(): React.JSX.Element {
       style={chromeStyle}
     >
       <header
-        className={`browser-chrome-header z-[1] flex-none ${activeCinematicLighting ? 'has-cinematic-light' : ''} ${cinematicLightingRenderer === 'canvas' ? 'canvas-cinematic-light' : ''} ${browserFullscreen || playerFullscreen ? 'hidden' : ''}`}
+        className={`browser-chrome-header z-[1] flex-none ${activeCinematicLighting ? 'has-cinematic-light' : ''} ${useCanvasCinematicLighting ? 'canvas-cinematic-light' : ''} ${browserFullscreen || playerFullscreen ? 'hidden' : ''}`}
       >
-        {cinematicLightingRenderer === 'canvas' && activeCinematicLighting && (
+        {useCanvasCinematicLighting && activeCinematicLighting && (
           <CinematicLightingCanvas state={activeCinematicLighting} />
         )}
         <TabBar

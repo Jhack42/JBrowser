@@ -34,12 +34,13 @@ fun BrowserEngine(
     onWebViewReady: (Long, WebView?) -> Unit,
     onStateSaved: (Long, Bundle) -> Unit,
     onLinkLongPress: (String, String?, String?) -> Unit,
+    onScroll: (Long, Int, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: return
     Box(modifier) {
         key(activeTab.id) {
-            SystemWebView(activeTab, true, javaScriptEnabled, onPageState, onFavicon, onDownload, onWebPermissionRequest, onWebViewReady, onStateSaved, onLinkLongPress)
+            SystemWebView(activeTab, true, javaScriptEnabled, onPageState, onFavicon, onDownload, onWebPermissionRequest, onWebViewReady, onStateSaved, onLinkLongPress, onScroll)
         }
     }
 }
@@ -55,7 +56,8 @@ private fun SystemWebView(
     onWebPermissionRequest: (PermissionRequest) -> Unit,
     onWebViewReady: (Long, WebView?) -> Unit,
     onStateSaved: (Long, Bundle) -> Unit,
-    onLinkLongPress: (String, String?, String?) -> Unit
+    onLinkLongPress: (String, String?, String?) -> Unit,
+    onScroll: (Long, Int, Int) -> Unit
 ) {
     val latestPageState = rememberUpdatedState(onPageState)
     val latestFavicon = rememberUpdatedState(onFavicon)
@@ -64,6 +66,7 @@ private fun SystemWebView(
     val latestWebViewReady = rememberUpdatedState(onWebViewReady)
     val latestStateSaved = rememberUpdatedState(onStateSaved)
     val latestLinkLongPress = rememberUpdatedState(onLinkLongPress)
+    val latestScroll = rememberUpdatedState(onScroll)
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -146,6 +149,9 @@ private fun SystemWebView(
                         latestLinkLongPress.value(link, webView.title, hit.extra)
                         true
                     }
+                }
+                setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+                    latestScroll.value(tab.id, scrollY, oldScrollY)
                 }
                 latestWebViewReady.value(tab.id, this)
             }

@@ -11,7 +11,10 @@ import android.webkit.PermissionRequest
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -82,8 +85,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -124,6 +130,8 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
     var previewLink by remember { mutableStateOf<String?>(null) }
     var webPermissionRequest by remember { mutableStateOf<PermissionRequest?>(null) }
     val context = LocalContext.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val scrollThresholdPx = with(density) { 12.dp.toPx() }
     val window = (context as? androidx.activity.ComponentActivity)?.window
     val webPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         val pending = webPermissionRequest
@@ -136,6 +144,45 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
         }
     }
     val active = state.activeTab
+    var barsHidden by remember(active.id, active.url) { mutableStateOf(false) }
+    var scrollAccumulator by remember(active.id, active.url) { mutableStateOf(0) }
+    var topBarHeight by remember(density) { mutableStateOf(with(density) { 58.dp.roundToPx() }) }
+    var bottomBarHeight by remember { mutableStateOf(0) }
+    val topBarHeightDp = with(androidx.compose.ui.platform.LocalDensity.current) { topBarHeight.toDp() }
+    val topBarAnimatedHeight by animateDpAsState(
+        targetValue = if (barsHidden) 0.dp else topBarHeightDp,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "top-browser-bar-height"
+    )
+    val topBarTranslation by animateFloatAsState(
+        targetValue = if (barsHidden) -(topBarHeight.toFloat() + 1f) else 0f,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "top-browser-bar"
+    )
+    val bottomBarTranslation by animateFloatAsState(
+        targetValue = if (barsHidden) bottomBarHeight.toFloat() + 1f else 0f,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "bottom-browser-bar"
+    )
+    val onWebScroll = { tabId: Long, scrollY: Int, oldScrollY: Int ->
+        if (tabId == active.id) {
+            val delta = scrollY - oldScrollY
+            if (scrollY <= 0) {
+                scrollAccumulator = 0
+                barsHidden = false
+            } else if (delta != 0) {
+                if (delta * scrollAccumulator < 0) scrollAccumulator = 0
+                scrollAccumulator += delta
+                if (scrollAccumulator.toFloat() >= scrollThresholdPx) {
+                    barsHidden = true
+                    scrollAccumulator = 0
+                } else if (scrollAccumulator.toFloat() <= -scrollThresholdPx) {
+                    barsHidden = false
+                    scrollAccumulator = 0
+                }
+            }
+        }
+    }
 
     LaunchedEffect(showTabs, active.id) {
         if (showTabs && active.url.isNotBlank()) {
@@ -150,70 +197,90 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
 
     BackHandler(enabled = active.canGoBack) { webViews[active.id]?.goBack() }
     Scaffold(snackbarHost = { SnackbarHost(snackbars) }, containerColor = MaterialTheme.colorScheme.background) { inset ->
-        Column(Modifier.fillMaxSize().padding(inset)) {
-            AddressBar(active, isBookmarked, onSubmit = viewModel::navigate)
-            AnimatedVisibility(active.isLoading, enter = fadeIn(), exit = fadeOut()) {
-                androidx.compose.material3.LinearProgressIndicator(progress = { active.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp))
-            }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (active.url.isBlank()) {
-                    HomeScreen(
-                        bookmarks = bookmarks,
-                        history = recentHistory,
-                        onOpenUrl = viewModel::navigate,
-                        onOpenBookmarks = { openDestination("bookmarks") },
-                        onOpenHistory = { openDestination("history") },
-                        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-                    )
-                } else {
-                    BrowserEngine(
-                        tabs = state.tabs,
-                        activeTabId = active.id,
-                        javaScriptEnabled = state.javaScriptEnabled,
-                        onPageState = viewModel::updatePage,
-                        onFavicon = viewModel::updateFavicon,
-                        onDownload = { url, userAgent, disposition, mime ->
-                            viewModel.queueDownload(url, userAgent, disposition, mime)
-                            scope.launch { snackbars.showSnackbar("La descarga empezó") }
-                        },
-                        onWebPermissionRequest = { request ->
-                            if (webPermissionRequest == null) webPermissionRequest = request else runCatching { request.deny() }
-                        },
-                        onWebViewReady = { id, view ->
-                            if (view == null) webViews.remove(id) else {
-                                webViews[id] = view
-                                viewModel.restoreWebViewState(id, view)
-                            }
-                        },
-                        onStateSaved = viewModel::saveWebViewState,
-                        onLinkLongPress = { url, title, text ->
-                            linkMenu = LinkContextMenuData(url, title, text)
-                        }
-                    )
+        Box(Modifier.fillMaxSize().padding(inset).clipToBounds()) {
+            Column(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(topBarAnimatedHeight)
+                        .onSizeChanged { if (it.height > 0) topBarHeight = it.height }
+                        .graphicsLayer { translationY = topBarTranslation }
+                ) {
+                    AddressBar(active, isBookmarked, onSubmit = viewModel::navigate)
+                    AnimatedVisibility(active.isLoading, enter = fadeIn(), exit = fadeOut()) {
+                        androidx.compose.material3.LinearProgressIndicator(progress = { active.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp))
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (active.url.isBlank()) {
+                        HomeScreen(
+                            bookmarks = bookmarks,
+                            history = recentHistory,
+                            onOpenUrl = viewModel::navigate,
+                            onOpenBookmarks = { openDestination("bookmarks") },
+                            onOpenHistory = { openDestination("history") },
+                            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                        )
+                    } else {
+                        BrowserEngine(
+                            tabs = state.tabs,
+                            activeTabId = active.id,
+                            javaScriptEnabled = state.javaScriptEnabled,
+                            onPageState = viewModel::updatePage,
+                            onFavicon = viewModel::updateFavicon,
+                            onDownload = { url, userAgent, disposition, mime ->
+                                viewModel.queueDownload(url, userAgent, disposition, mime)
+                                scope.launch { snackbars.showSnackbar("La descarga empezó") }
+                            },
+                            onWebPermissionRequest = { request ->
+                                if (webPermissionRequest == null) webPermissionRequest = request else runCatching { request.deny() }
+                            },
+                            onWebViewReady = { id, view ->
+                                if (view == null) webViews.remove(id) else {
+                                    webViews[id] = view
+                                    viewModel.restoreWebViewState(id, view)
+                                }
+                            },
+                            onStateSaved = viewModel::saveWebViewState,
+                            onLinkLongPress = { url, title, text ->
+                                linkMenu = LinkContextMenuData(url, title, text)
+                            },
+                            onScroll = onWebScroll
+                        )
+                    }
                 }
             }
             val activeGroupTabs = active.groupId?.let { groupId ->
                 state.tabs.filter { it.groupId == groupId }
             }.orEmpty()
-            if (activeGroupTabs.isNotEmpty()) {
-                GroupTabStrip(
-                    tabs = activeGroupTabs,
-                    activeTabId = active.id,
-                    onSelectTab = viewModel::selectTab,
-                    onNewTab = viewModel::newTab
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { bottomBarHeight = it.height }
+                    .graphicsLayer { translationY = bottomBarTranslation }
+                    .zIndex(1f)
+            ) {
+                if (activeGroupTabs.isNotEmpty()) {
+                    GroupTabStrip(
+                        tabs = activeGroupTabs,
+                        activeTabId = active.id,
+                        onSelectTab = viewModel::selectTab,
+                        onNewTab = viewModel::newTab
+                    )
+                }
+                BrowserControls(
+                    tab = active,
+                    isBookmarked = isBookmarked,
+                    onBack = { webViews[active.id]?.goBack() },
+                    onForward = { webViews[active.id]?.goForward() },
+                    onHome = viewModel::goHome,
+                    onReload = { if (active.isLoading) webViews[active.id]?.stopLoading() else webViews[active.id]?.reload() },
+                    onBookmark = viewModel::toggleBookmark,
+                    onTabs = { showTabs = true },
+                    onMenu = { showMenu = true }
                 )
             }
-            BrowserControls(
-                tab = active,
-                isBookmarked = isBookmarked,
-                onBack = { webViews[active.id]?.goBack() },
-                onForward = { webViews[active.id]?.goForward() },
-                onHome = viewModel::goHome,
-                onReload = { if (active.isLoading) webViews[active.id]?.stopLoading() else webViews[active.id]?.reload() },
-                onBookmark = viewModel::toggleBookmark,
-                onTabs = { showTabs = true },
-                onMenu = { showMenu = true }
-            )
         }
     }
 

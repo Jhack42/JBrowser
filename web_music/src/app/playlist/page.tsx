@@ -209,32 +209,22 @@ function PlaylistContent() {
 
 		const coverUrl = new URL(cover, window.location.href).href;
 		rootStyle.setProperty("--playlist-cover-image", `url("${coverUrl}")`);
+		const samplingUrl = list === "LM" && new URL(coverUrl).origin !== window.location.origin
+			? new URL("/api/cinematic-cover", window.location.href)
+			: null;
+		if (samplingUrl) samplingUrl.searchParams.set("url", coverUrl);
 		let active = true;
-		let frame = 0;
-		let currentState: ReturnType<typeof createCinematicLightingState> | null = null;
 		const image = new window.Image();
 		image.crossOrigin = "anonymous";
-
-		const sendLighting = () => {
-			if (!active || !currentState) return;
-			const state = currentState;
-			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(() => {
-				if (!active) return;
-				const source = document.querySelector<HTMLElement>(".app-shell");
-				const bounds = source?.getBoundingClientRect();
-				const geometry = bounds
-					? createCinematicLightingGeometry(bounds, 0, 70)
-					: undefined;
-				syncCinematicLighting({ ...state, geometry });
-			});
-		};
-
 		image.onload = () => {
 			if (!active) return;
 			try {
-				currentState = createCinematicLightingState(image);
-				sendLighting();
+				const canvasElement = document.querySelector<HTMLElement>(".playlist-canvas");
+				const bounds = canvasElement?.getBoundingClientRect();
+				const geometry = bounds
+					? createCinematicLightingGeometry(bounds, 0, 70)
+					: undefined;
+				syncCinematicLighting(createCinematicLightingState(image, geometry));
 			} catch (error) {
 				console.warn("No se pudo analizar la portada para la iluminación cinematográfica:", error);
 				clearCinematicLighting();
@@ -245,17 +235,10 @@ function PlaylistContent() {
 			console.warn("No se pudo cargar la portada para la iluminación cinematográfica.");
 			clearCinematicLighting();
 		};
-		image.src = coverUrl;
-		const source = document.querySelector<HTMLElement>(".app-shell");
-		const observer = source ? new ResizeObserver(sendLighting) : null;
-		if (source) observer?.observe(source);
-		window.addEventListener("resize", sendLighting);
+		image.src = samplingUrl?.href ?? coverUrl;
 
 		return () => {
 			active = false;
-			cancelAnimationFrame(frame);
-			observer?.disconnect();
-			window.removeEventListener("resize", sendLighting);
 			image.onload = null;
 			image.onerror = null;
 			clearCinematicLighting();
@@ -265,7 +248,7 @@ function PlaylistContent() {
 				rootStyle.removeProperty("--playlist-cover-image");
 			}
 		};
-	}, [cover]);
+	}, [cover, list]);
 
 	function startPlaylist(index = 0) {
 		const selected = playerVideos[index];

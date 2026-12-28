@@ -19,6 +19,7 @@ class PestanasControllerTest {
                 UUID.randomUUID().toString(),
                 UUID.randomUUID().toString(),
                 UUID.randomUUID().toString(),
+                UUID.randomUUID().toString(),
                 List.of(new PestañasController.GroupRequest(
                         groupId, "Trabajo", "blue", 0, false, true)),
                 List.of(new PestañasController.TabRequest(
@@ -36,6 +37,7 @@ class PestanasControllerTest {
     @Test
     void rejectsTabsThatReferToUnknownGroups() {
         PestañasController.GroupSyncRequest request = new PestañasController.GroupSyncRequest(
+                UUID.randomUUID().toString(),
                 UUID.randomUUID().toString(),
                 UUID.randomUUID().toString(),
                 UUID.randomUUID().toString(),

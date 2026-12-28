@@ -7,6 +7,9 @@ import type {
   ElectronAuthUpdate,
   ElectronAuthUser,
   ElectronRegistrationResult,
+  BrowserWorkspace,
+  BrowserWorkspaceInput,
+  BrowserWorkspaceSnapshot,
   SavedTabGroup,
   SavedTabGroupTab,
   TabGroupColor
@@ -62,6 +65,7 @@ export interface BrowserTabGroupsSyncRequest {
   sessionId: string
   windowId: string
   workspaceWindowId: string
+  workspaceId: string | null
   groups: Array<{
     id: string
     title: string
@@ -367,6 +371,169 @@ export class ElectronAuthService {
       body: JSON.stringify(snapshot)
     })
     return response !== null
+  }
+
+  async getWorkspaces(): Promise<BrowserWorkspace[]> {
+    const response = await this.authenticatedRequest('/api/electron/workspaces', {
+      method: 'GET'
+    })
+    if (!response || !Array.isArray(response.workspaces)) {
+      throw new Error('Inicia sesión para cargar los espacios de tu cuenta.')
+    }
+    return response.workspaces.map((value): BrowserWorkspace => {
+      if (
+        !isRecord(value) ||
+        typeof value.id !== 'string' ||
+        typeof value.name !== 'string' ||
+        typeof value.color !== 'string' ||
+        typeof value.themeId !== 'string' ||
+        typeof value.sortOrder !== 'number' ||
+        !Number.isInteger(value.sortOrder) ||
+        typeof value.isDefault !== 'boolean' ||
+        typeof value.revision !== 'number'
+      ) {
+        throw new Error('El servidor devolvió un espacio no válido.')
+      }
+      return {
+        id: value.id,
+        name: value.name,
+        color: value.color,
+        themeId: value.themeId,
+        sortOrder: value.sortOrder,
+        isDefault: value.isDefault,
+        revision: value.revision
+      }
+    })
+  }
+
+  async createWorkspace(workspace: BrowserWorkspaceInput): Promise<BrowserWorkspace> {
+    const response = await this.authenticatedRequest('/api/electron/workspaces', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(workspace)
+    })
+    return this.parseWorkspaceResponse(response)
+  }
+
+  async updateWorkspace(
+    id: string,
+    workspace: BrowserWorkspaceInput
+  ): Promise<BrowserWorkspace> {
+    if (!id) throw new Error('El identificador del espacio no es válido.')
+    const response = await this.authenticatedRequest(
+      `/api/electron/workspaces/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(workspace)
+      }
+    )
+    return this.parseWorkspaceResponse(response)
+  }
+
+  async deleteWorkspace(id: string): Promise<void> {
+    if (!id) throw new Error('El identificador del espacio no es válido.')
+    const response = await this.authenticatedRequest(
+      `/api/electron/workspaces/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    )
+    if (!response) throw new Error('Inicia sesión para eliminar un espacio.')
+  }
+
+  async getWorkspaceSnapshot(id: string): Promise<BrowserWorkspaceSnapshot | null> {
+    if (!id) throw new Error('El identificador del espacio no es válido.')
+    const response = await this.authenticatedRequest(
+      `/api/electron/workspaces/${encodeURIComponent(id)}/tabs`,
+      { method: 'GET' }
+    )
+    if (!response) throw new Error('Inicia sesión para cargar las pestañas del espacio.')
+    const snapshot = response.snapshot
+    if (
+      !isRecord(snapshot) ||
+      !Array.isArray(snapshot.tabs) ||
+      !Array.isArray(snapshot.groups) ||
+      typeof snapshot.activeTabId !== 'string'
+    ) {
+      throw new Error('El servidor devolvió un estado de espacio no válido.')
+    }
+    const tabs = snapshot.tabs.map((value) => {
+      if (
+        !isRecord(value) ||
+        typeof value.id !== 'string' ||
+        typeof value.title !== 'string' ||
+        typeof value.url !== 'string' ||
+        typeof value.favicon !== 'string' ||
+        typeof value.loading !== 'boolean' ||
+        typeof value.canGoBack !== 'boolean' ||
+        typeof value.canGoForward !== 'boolean' ||
+        typeof value.audioPlaying !== 'boolean' ||
+        typeof value.audioMuted !== 'boolean' ||
+        (value.groupId !== null && typeof value.groupId !== 'string')
+      ) {
+        throw new Error('El servidor devolvió una pestaña del espacio no válida.')
+      }
+      return {
+        id: value.id,
+        title: value.title,
+        url: value.url,
+        favicon: value.favicon,
+        loading: value.loading,
+        canGoBack: value.canGoBack,
+        canGoForward: value.canGoForward,
+        audioPlaying: value.audioPlaying,
+        audioMuted: value.audioMuted,
+        ...(typeof value.groupId === 'string' ? { groupId: value.groupId } : {})
+      }
+    })
+    const groups = snapshot.groups.map((value) => {
+      if (
+        !isRecord(value) ||
+        typeof value.id !== 'string' ||
+        typeof value.title !== 'string' ||
+        !isTabGroupColor(value.color) ||
+        typeof value.collapsed !== 'boolean' ||
+        !Array.isArray(value.tabIds) ||
+        !value.tabIds.every((tabId) => typeof tabId === 'string')
+      ) {
+        throw new Error('El servidor devolvió un grupo del espacio no válido.')
+      }
+      return {
+        id: value.id,
+        title: value.title,
+        color: value.color,
+        collapsed: value.collapsed,
+        tabIds: value.tabIds
+      }
+    })
+    return { tabs, groups, activeTabId: snapshot.activeTabId }
+  }
+
+  private parseWorkspaceResponse(
+    response: Record<string, unknown> | null
+  ): BrowserWorkspace {
+    const value = response?.workspace
+    if (
+      !isRecord(value) ||
+      typeof value.id !== 'string' ||
+      typeof value.name !== 'string' ||
+      typeof value.color !== 'string' ||
+      typeof value.themeId !== 'string' ||
+      typeof value.sortOrder !== 'number' ||
+      !Number.isInteger(value.sortOrder) ||
+      typeof value.isDefault !== 'boolean' ||
+      typeof value.revision !== 'number'
+    ) {
+      throw new Error('El servidor devolvió un espacio no válido.')
+    }
+    return {
+      id: value.id,
+      name: value.name,
+      color: value.color,
+      themeId: value.themeId,
+      sortOrder: value.sortOrder,
+      isDefault: value.isDefault,
+      revision: value.revision
+    }
   }
 
   async getSavedTabGroups(): Promise<SavedTabGroup[] | null> {

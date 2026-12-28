@@ -57,6 +57,7 @@ export type TabGroupColor =
 
 export interface TabGroup {
   id: string
+  savedGroupId?: string
   title: string
   color: TabGroupColor
   collapsed: boolean
@@ -83,6 +84,8 @@ export interface BrowserOrganization {
   tabs: BrowserTab[]
   groups: TabGroup[]
   activeTabId: string
+  workspaceId: string | null
+  workspaceContextId: string
   autoplayMode: AutoplayMode
   adBlockSettings: AdBlockSettings
   searchEngines: BrowserSearchEngine[]
@@ -273,6 +276,28 @@ export interface ElectronAuthUser {
   roles: string[]
 }
 
+export interface BrowserWorkspace {
+  id: string
+  name: string
+  color: string
+  themeId: string
+  sortOrder: number
+  isDefault: boolean
+  revision: number
+}
+
+export interface BrowserWorkspaceSnapshot {
+  tabs: BrowserTab[]
+  groups: TabGroup[]
+  activeTabId: string
+}
+
+export interface BrowserWorkspaceInput {
+  name: string
+  color: string
+  themeId: string
+}
+
 export interface ElectronAuthUpdate {
   user: ElectronAuthUser | null
   error?: string
@@ -284,8 +309,17 @@ export interface ElectronRegistrationResult {
 }
 
 export type BrowserHomeBackground = 'blue' | 'violet' | 'green'
+export type SavedTabGroupsBarDisplay = 'home' | 'all'
 
-export interface BrowserHomeAPI {
+export interface SavedTabGroupsBarSettingsAPI {
+  getSavedTabGroupsBarDisplay: () => Promise<SavedTabGroupsBarDisplay>
+  setSavedTabGroupsBarDisplay: (display: SavedTabGroupsBarDisplay) => Promise<void>
+  onSavedTabGroupsBarDisplayUpdated: (
+    callback: (display: SavedTabGroupsBarDisplay) => void
+  ) => () => void
+}
+
+export interface BrowserHomeAPI extends SavedTabGroupsBarSettingsAPI {
   navigate: (input: string) => Promise<void>
   getSavedTabGroups: () => Promise<SavedTabGroup[]>
   openSavedTabGroup: (groupId: string) => Promise<void>
@@ -641,8 +675,18 @@ export interface BrowserUpdateState {
 
 export type HistoryAction = 'back' | 'forward' | 'reload' | 'stop'
 
-export interface BrowserAPI {
+export interface BrowserAPI extends SavedTabGroupsBarSettingsAPI {
   getTabs: () => Promise<BrowserOrganization>
+  getAuthUser: () => Promise<ElectronAuthUser | null>
+  onAuthChanged: (callback: (update: ElectronAuthUpdate) => void) => () => void
+  getWorkspaces: () => Promise<BrowserWorkspace[]>
+  createWorkspace: (workspace: BrowserWorkspaceInput) => Promise<BrowserWorkspace>
+  updateWorkspace: (id: string, workspace: BrowserWorkspaceInput) => Promise<BrowserWorkspace>
+  deleteWorkspace: (id: string) => Promise<void>
+  switchWorkspace: (
+    id: string,
+    snapshot?: BrowserWorkspaceSnapshot
+  ) => Promise<BrowserOrganization>
   getDownloads: () => Promise<BrowserDownload[]>
   getUpdateState: () => Promise<BrowserUpdateState>
   checkForUpdates: () => Promise<BrowserUpdateState>
@@ -672,6 +716,7 @@ export interface BrowserAPI {
     groupId: string,
     updates: { title?: string; color?: TabGroupColor; collapsed?: boolean }
   ) => Promise<BrowserOrganization>
+  copyText: (text: string) => Promise<void>
   removeTabGroup: (groupId: string) => Promise<BrowserOrganization>
   deleteTabGroup: (groupId: string) => Promise<BrowserOrganization>
   moveTabGroupToWindow: (groupId: string) => Promise<void>
@@ -682,7 +727,12 @@ export interface BrowserAPI {
   ) => Promise<BrowserOrganization>
   reorderTabGroups: (groupIds: string[]) => Promise<BrowserOrganization>
   closeTabGroup: (groupId: string) => Promise<BrowserOrganization>
+  getSavedTabGroups: () => Promise<SavedTabGroup[]>
+  openSavedTabGroup: (groupId: string) => Promise<void>
+  deleteSavedTabGroup: (groupId: string) => Promise<void>
+  onSavedTabGroupsUpdated: (callback: () => void) => () => void
   openTabGroupMenu: (groupId: string, point: { x: number; y: number }) => Promise<void>
+  resizeTabGroupMenu: (height: number) => Promise<void>
   closeTabGroupMenu: () => Promise<void>
   openTabContextMenu: (tabId: string, point: { x: number; y: number }) => Promise<void>
   closeTabContextMenu: () => Promise<void>
@@ -757,5 +807,7 @@ export interface BrowserAPI {
   onBrowserFullscreenChanged: (callback: (fullscreen: boolean) => void) => () => void
   onPlayerFullscreenChanged: (callback: (fullscreen: boolean) => void) => () => void
 }
+
+export interface BrowserSettingsAPI extends SavedTabGroupsBarSettingsAPI {}
 
 export type { ElectronAPI }

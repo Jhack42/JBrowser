@@ -425,7 +425,8 @@ html.tab-menu-window-root #root {
 }
 
 .tab-context-menu-window .tab-context-menu {
-  position: static;
+  position: relative;
+  z-index: 21;
   width: 100%;
   max-height: 100%;
   animation: none;

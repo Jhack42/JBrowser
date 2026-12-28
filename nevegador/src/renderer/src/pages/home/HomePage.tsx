@@ -3,8 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   BrowserSearchSettings,
   ElectronAuthUser,
-  HomeTabPlaybackActivity,
-  SavedTabGroup
+  HomeTabPlaybackActivity
 } from '../../../../preload/types'
 import BackgroundLayer from './backgrounds/BackgroundLayer'
 import HomeClock from './components/HomeClock'
@@ -13,7 +12,6 @@ import HomeFooter from './components/HomeFooter'
 import HomeDynamicWallpaperPlayer from './components/HomeDynamicWallpaperPlayer'
 import HomePresentationPlayer from './components/HomePresentationPlayer'
 import HomeSearch from './components/HomeSearch'
-import HomeSavedTabGroups from './components/HomeSavedTabGroups'
 import HomeShortcuts from './components/HomeShortcuts'
 import { backgroundPresets } from './backgrounds/background-types'
 import { useHomeBackground } from './hooks/useHomeBackground'
@@ -24,6 +22,7 @@ import HomeWidgetHost from './widgets/HomeWidgetHost'
 import HomeLoginDialog from './components/HomeLoginDialog'
 import { navigate } from './services/home-service'
 import { BUILTIN_SEARCH_ENGINES, DEFAULT_SEARCH_ENGINE_ID } from '../../../../shared/search-engines'
+import SavedTabGroupsBar from '../../components/browser/SavedTabGroupsBar'
 import './styles/home.css'
 
 function HomePage(): React.JSX.Element {
@@ -31,9 +30,7 @@ function HomePage(): React.JSX.Element {
   const [loginOpen, setLoginOpen] = useState(false)
   const [authUser, setAuthUser] = useState<ElectronAuthUser | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
-  const [savedTabGroups, setSavedTabGroups] = useState<SavedTabGroup[]>([])
-  const [savedTabGroupsBusyId, setSavedTabGroupsBusyId] = useState<string | null>(null)
-  const [savedTabGroupsError, setSavedTabGroupsError] = useState('')
+  const [hasSavedGroups, setHasSavedGroups] = useState(false)
   const youtubeAudioControl = useRef<((muted: boolean, volume: number) => void) | null>(null)
   const { bookmarks, error, setError } = useHomePage()
   const closeLogin = useCallback((): void => setLoginOpen(false), [])
@@ -99,6 +96,7 @@ function HomePage(): React.JSX.Element {
     (message: string): void => reportPresentationError(message),
     [reportPresentationError]
   )
+
   const registerYoutubeAudioControl = useCallback(
     (control: ((muted: boolean, volume: number) => void) | null): void => {
       youtubeAudioControl.current = control
@@ -146,63 +144,6 @@ function HomePage(): React.JSX.Element {
       unsubscribe()
     }
   }, [setError])
-  useEffect(() => {
-    let active = true
-    let requestId = 0
-    const loadSavedGroups = (): void => {
-      const currentRequestId = ++requestId
-      void window.browserHome
-        .getSavedTabGroups()
-        .then((groups) => {
-          if (!active || currentRequestId !== requestId) return
-          setSavedTabGroups(groups)
-          setSavedTabGroupsError('')
-        })
-        .catch((cause: unknown) => {
-          if (active && currentRequestId === requestId) {
-            setSavedTabGroupsError(
-              cause instanceof Error
-                ? cause.message
-                : 'No se pudieron cargar los grupos de pestañas guardados.'
-            )
-          }
-        })
-    }
-    const unsubscribe = window.browserHome.onSavedTabGroupsUpdated(loadSavedGroups)
-    const unsubscribeAuth = window.browserHome.onAuthChanged(loadSavedGroups)
-    loadSavedGroups()
-    return () => {
-      active = false
-      unsubscribe()
-      unsubscribeAuth()
-    }
-  }, [])
-  const openSavedTabGroup = (groupId: string): void => {
-    setSavedTabGroupsBusyId(groupId)
-    setSavedTabGroupsError('')
-    void window.browserHome
-      .openSavedTabGroup(groupId)
-      .then(() => setSavedTabGroups((groups) => groups.filter((group) => group.id !== groupId)))
-      .catch((cause: unknown) => {
-        setSavedTabGroupsError(
-          cause instanceof Error ? cause.message : 'No se pudo restaurar el grupo de pestañas.'
-        )
-      })
-      .finally(() => setSavedTabGroupsBusyId(null))
-  }
-  const deleteSavedTabGroup = (groupId: string): void => {
-    setSavedTabGroupsBusyId(groupId)
-    setSavedTabGroupsError('')
-    void window.browserHome
-      .deleteSavedTabGroup(groupId)
-      .then(() => setSavedTabGroups((groups) => groups.filter((group) => group.id !== groupId)))
-      .catch((cause: unknown) => {
-        setSavedTabGroupsError(
-          cause instanceof Error ? cause.message : 'No se pudo eliminar el grupo guardado.'
-        )
-      })
-      .finally(() => setSavedTabGroupsBusyId(null))
-  }
   const applyYoutubeAudioSettings = useCallback((muted: boolean, volume: number): void => {
     youtubeAudioControl.current?.(muted, volume)
   }, [])
@@ -282,7 +223,17 @@ function HomePage(): React.JSX.Element {
       : (background.activeMedia?.name ?? 'Fondo propio')
 
   return (
-    <main className="relative flex h-full w-full min-h-[420px] flex-col items-center overflow-hidden px-[clamp(22px,5vw,72px)] pb-[18px] pt-[26px]">
+    <main
+      className="relative flex h-full w-full min-h-[420px] flex-col items-center overflow-hidden px-[clamp(22px,5vw,72px)] pb-[18px]"
+      style={{ paddingTop: `${26 + (hasSavedGroups ? 30 : 0)}px` }}
+    >
+      <SavedTabGroupsBar
+        api={window.browserHome}
+        homeOverlay
+        onError={setError}
+        onVisibilityChange={setHasSavedGroups}
+        transparentBackground
+      />
       {!activeDynamicWallpaper && (
         <BackgroundLayer
           media={background.activeMedia}
@@ -368,21 +319,13 @@ function HomePage(): React.JSX.Element {
           selectedEngineId={searchSettings.defaultSearchEngineId}
         />
         <HomeShortcuts bookmarks={bookmarks} onOpen={open} />
-        <HomeSavedTabGroups
-          busyGroupId={savedTabGroupsBusyId}
-          groups={savedTabGroups}
-          onDelete={deleteSavedTabGroup}
-          onOpen={openSavedTabGroup}
-        />
         <HomeWidgetHost enabledIds={widgets.enabledIds} />
         {(error ||
-          savedTabGroupsError ||
           background.error ||
           presentations.error ||
           widgets.error) && (
           <p className="mt-4 max-w-[600px] text-xs text-[#ffd1d1] drop-shadow" role="alert">
             {error ||
-              savedTabGroupsError ||
               background.error ||
               presentations.error ||
               widgets.error}

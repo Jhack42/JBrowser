@@ -155,6 +155,15 @@ proceso principal en `browser-state.json`, dentro de `app.getPath('userData')`.
 Al reiniciar, las pestañas se restauran bajo demanda; contraer grupos o mover
 pestañas no destruye ni reemplaza sus `WebContentsView`.
 
+## Espacios
+
+Con una sesión de JBrowser iniciada, el selector de espacios permite crear,
+renombrar, colorear, cambiar y eliminar espacios vinculados a la cuenta. Cada
+espacio conserva su propia lista de pestañas y grupos en el equipo y sincroniza
+las URL, el orden, la pestaña activa y los grupos con el backend para poder
+restaurarlos en otro dispositivo. El espacio predeterminado no se puede borrar.
+Sin iniciar sesión, la gestión de espacios no está disponible.
+
 ## Información del sitio
 
 El icono a la izquierda de la barra de direcciones abre el panel del sitio

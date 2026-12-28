@@ -9,9 +9,14 @@ import type {
   BrowserTab,
   AutoplayMode,
   BrowserUpdateState,
-  TabGroup
+  SavedTabGroupsBarDisplay,
+  TabGroup,
+  BrowserWorkspace,
+  BrowserWorkspaceInput,
+  BrowserWorkspaceSnapshot
 } from '../../preload/types'
 import BrowserViewport, { type BookmarkItem } from './components/browser/BrowserViewport'
+import SavedTabGroupsBar from './components/browser/SavedTabGroupsBar'
 import {
   APPEARANCE_SETTINGS_STORAGE_KEY,
   DEFAULT_APPEARANCE_SETTINGS,
@@ -30,6 +35,56 @@ const IMPORTED_HISTORY_KEY = 'navegador.imported-history'
 const TOTAL_HISTORY_LIMIT = 20_000
 const HISTORY_MIGRATION_KEY = 'navegador.history-migrated'
 const HOME_BACKGROUND_KEY = 'navegador.background'
+const WORKSPACE_SNAPSHOT_KEY = 'navegador.workspace-snapshot'
+
+function workspaceSnapshotKey(userId: number, workspaceId: string, contextId: string): string {
+  return `${WORKSPACE_SNAPSHOT_KEY}:${userId}:${contextId}:${workspaceId}`
+}
+
+function readWorkspaceSnapshot(
+  userId: number,
+  workspaceId: string,
+  contextId: string
+): BrowserWorkspaceSnapshot | undefined {
+  try {
+    const stored = localStorage.getItem(workspaceSnapshotKey(userId, workspaceId, contextId))
+    if (!stored) return undefined
+    const parsed: unknown = JSON.parse(stored)
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      !('tabs' in parsed) ||
+      !Array.isArray(parsed.tabs) ||
+      !('groups' in parsed) ||
+      !Array.isArray(parsed.groups) ||
+      !('activeTabId' in parsed) ||
+      typeof parsed.activeTabId !== 'string'
+    ) {
+      return undefined
+    }
+    return parsed as BrowserWorkspaceSnapshot
+  } catch (error) {
+    console.error('No se pudo leer el estado local del espacio:', error)
+    return undefined
+  }
+}
+
+function storeWorkspaceSnapshot(
+  userId: number,
+  workspaceId: string,
+  contextId: string,
+  snapshot: BrowserWorkspaceSnapshot
+): void {
+  try {
+    localStorage.setItem(
+      workspaceSnapshotKey(userId, workspaceId, contextId),
+      JSON.stringify(snapshot)
+    )
+  } catch (error) {
+    console.error('No se pudo guardar el estado local del espacio:', error)
+    throw new Error('No se pudieron guardar las pestañas de este espacio.', { cause: error })
+  }
+}
 
 function readItems(key: string): BookmarkItem[] {
   try {
@@ -88,6 +143,8 @@ function App(): React.JSX.Element {
   const [maximized, setMaximized] = useState(false)
   const [browserFullscreen, setBrowserFullscreen] = useState(false)
   const [playerFullscreen, setPlayerFullscreen] = useState(false)
+  const [savedGroupsBarDisplay, setSavedGroupsBarDisplay] =
+    useState<SavedTabGroupsBarDisplay>('home')
   const [appearanceSettings, setAppearanceSettings] =
     useState<BrowserAppearanceSettings>(readAppearanceSettings)
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() => readItems(BOOKMARKS_KEY))
@@ -95,14 +152,47 @@ function App(): React.JSX.Element {
   const [updateState, setUpdateState] = useState<BrowserUpdateState | null>(null)
   const [updateActionError, setUpdateActionError] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
+  const [workspaces, setWorkspaces] = useState<BrowserWorkspace[]>([])
+  const [activeWorkspace, setActiveWorkspace] = useState<BrowserWorkspace | null>(null)
+  const [workspaceUserId, setWorkspaceUserId] = useState<number | null>(null)
+  const [workspaceContextId, setWorkspaceContextId] = useState('')
+  const [workspaceBusy, setWorkspaceBusy] = useState(false)
   const viewportRef = useRef<HTMLDivElement>(null)
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeTabId), [tabs, activeTabId])
   const viewportOverlay = Boolean(internalPage && activeTab?.url && !menuOpen)
+  const activeTabIsHome = activeTab?.url === 'navegador://home'
+
+  useEffect(() => {
+    if (!workspaceUserId || !activeWorkspace) return
+    void Promise.resolve()
+      .then(() =>
+        storeWorkspaceSnapshot(workspaceUserId, activeWorkspace.id, workspaceContextId, {
+          tabs,
+          groups,
+          activeTabId
+        })
+      )
+      .catch((error: unknown) =>
+        setErrorMessage(
+          error instanceof Error ? error.message : 'No se pudieron guardar las pestañas.'
+        )
+      )
+  }, [activeTabId, activeWorkspace, groups, tabs, workspaceContextId, workspaceUserId])
 
   useLayoutEffect(() => {
     document.body.classList.toggle('browser-viewport-overlay', viewportOverlay)
     return () => document.body.classList.remove('browser-viewport-overlay')
   }, [viewportOverlay])
+
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty(
+      '--accent',
+      activeWorkspace?.color ?? '#9ab4ff'
+    )
+    return () => {
+      document.documentElement.style.removeProperty('--accent')
+    }
+  }, [activeWorkspace?.color])
 
   const runBrowserAction = useCallback(
     (action: Promise<unknown>, fallbackMessage: string): void => {
@@ -120,6 +210,27 @@ function App(): React.JSX.Element {
     } catch (error) {
       console.error('No se pudieron guardar las preferencias de apariencia:', error)
       setErrorMessage('No se pudieron guardar las preferencias de apariencia.')
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    const unsubscribe = window.browser.onSavedTabGroupsBarDisplayUpdated(setSavedGroupsBarDisplay)
+    void window.browser
+      .getSavedTabGroupsBarDisplay()
+      .then((display) => {
+        if (active) setSavedGroupsBarDisplay(display)
+      })
+      .catch((error: unknown) =>
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : 'No se pudo cargar la configuración de los grupos guardados.'
+        )
+      )
+    return () => {
+      active = false
+      unsubscribe()
     }
   }, [])
 
@@ -308,6 +419,7 @@ function App(): React.JSX.Element {
     setTabs(organization.tabs)
     setGroups(organization.groups)
     setActiveTabId(organization.activeTabId)
+    setWorkspaceContextId(organization.workspaceContextId)
     setAdBlockSettings(organization.adBlockSettings)
     setSearchEngineName(
       organization.searchEngines.find((engine) => engine.id === organization.defaultSearchEngineId)
@@ -345,7 +457,209 @@ function App(): React.JSX.Element {
     [applyOrganization]
   )
 
+  const selectWorkspace = useCallback(
+    async (workspace: BrowserWorkspace): Promise<void> => {
+      if (workspaceBusy || !workspaceUserId) return
+      setWorkspaceBusy(true)
+      try {
+        if (activeWorkspace) {
+          storeWorkspaceSnapshot(workspaceUserId, activeWorkspace.id, workspaceContextId, {
+            tabs,
+            groups,
+            activeTabId
+          })
+        }
+        const snapshot = readWorkspaceSnapshot(
+          workspaceUserId,
+          workspace.id,
+          workspaceContextId
+        )
+        const organization = await window.browser.switchWorkspace(workspace.id, snapshot)
+        applyOrganization(organization)
+        setActiveWorkspace(workspace)
+        setErrorMessage('')
+      } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : 'No se pudo cambiar de espacio.')
+      } finally {
+        setWorkspaceBusy(false)
+      }
+    },
+    [
+      activeTabId,
+      activeWorkspace,
+      applyOrganization,
+      groups,
+      tabs,
+      workspaceBusy,
+      workspaceContextId,
+      workspaceUserId
+    ]
+  )
+
+  const createWorkspace = useCallback(
+    async (input: BrowserWorkspaceInput): Promise<void> => {
+      if (workspaceBusy) return
+      setWorkspaceBusy(true)
+      try {
+        const created = await window.browser.createWorkspace(input)
+        const nextWorkspaces = await window.browser.getWorkspaces()
+        setWorkspaces(nextWorkspaces)
+        if (workspaceUserId && activeWorkspace) {
+          storeWorkspaceSnapshot(workspaceUserId, activeWorkspace.id, workspaceContextId, {
+            tabs,
+            groups,
+            activeTabId
+          })
+        }
+        const organization = await window.browser.switchWorkspace(created.id)
+        applyOrganization(organization)
+        setActiveWorkspace(created)
+        setErrorMessage('')
+      } catch (error) {
+        throw new Error(
+          error instanceof Error ? error.message : 'No se pudo crear el espacio.',
+          { cause: error }
+        )
+      } finally {
+        setWorkspaceBusy(false)
+      }
+    },
+    [
+      activeTabId,
+      activeWorkspace,
+      applyOrganization,
+      groups,
+      tabs,
+      workspaceBusy,
+      workspaceContextId,
+      workspaceUserId
+    ]
+  )
+
+  const updateWorkspace = useCallback(
+    async (id: string, input: BrowserWorkspaceInput): Promise<void> => {
+      if (workspaceBusy) return
+      setWorkspaceBusy(true)
+      try {
+        const updated = await window.browser.updateWorkspace(id, input)
+        setWorkspaces((current) =>
+          current.map((workspace) => (workspace.id === updated.id ? updated : workspace))
+        )
+        setActiveWorkspace((current) => (current?.id === updated.id ? updated : current))
+      } finally {
+        setWorkspaceBusy(false)
+      }
+    },
+    [workspaceBusy]
+  )
+
+  const deleteWorkspace = useCallback(
+    async (workspace: BrowserWorkspace): Promise<void> => {
+      if (workspaceBusy || workspace.isDefault) return
+      if (!window.confirm(`¿Eliminar el espacio "${workspace.name}" y sus pestañas guardadas?`)) {
+        return
+      }
+      setWorkspaceBusy(true)
+      try {
+        if (activeWorkspace?.id === workspace.id) {
+          const fallback = workspaces.find((candidate) => candidate.isDefault)
+          if (!fallback) throw new Error('No se encontró el espacio predeterminado de la cuenta.')
+          if (workspaceUserId) {
+            storeWorkspaceSnapshot(workspaceUserId, workspace.id, workspaceContextId, {
+              tabs,
+              groups,
+              activeTabId
+            })
+          }
+          const organization = await window.browser.switchWorkspace(
+            fallback.id,
+            workspaceUserId
+              ? readWorkspaceSnapshot(workspaceUserId, fallback.id, workspaceContextId)
+              : undefined
+          )
+          applyOrganization(organization)
+          setActiveWorkspace(fallback)
+        }
+        await window.browser.deleteWorkspace(workspace.id)
+        setWorkspaces(await window.browser.getWorkspaces())
+        if (workspaceUserId) {
+          localStorage.removeItem(
+            workspaceSnapshotKey(workspaceUserId, workspace.id, workspaceContextId)
+          )
+        }
+      } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : 'No se pudo eliminar el espacio.')
+      } finally {
+        setWorkspaceBusy(false)
+      }
+    },
+    [
+      activeTabId,
+      activeWorkspace,
+      applyOrganization,
+      groups,
+      tabs,
+      workspaces,
+      workspaceBusy,
+      workspaceContextId,
+      workspaceUserId
+    ]
+  )
+
   useEffect(() => {
+    let active = true
+    const activateUserWorkspaces = async (
+      userId: number,
+      organization: BrowserOrganization
+    ): Promise<void> => {
+      try {
+        const accountWorkspaces = await window.browser.getWorkspaces()
+        if (!active) return
+        const selectedWorkspace =
+          accountWorkspaces.find((workspace) => workspace.id === organization.workspaceId) ??
+          accountWorkspaces.find((workspace) => workspace.isDefault) ??
+          accountWorkspaces[0]
+        setWorkspaceUserId(userId)
+        setWorkspaces(accountWorkspaces)
+        if (!selectedWorkspace) {
+          applyOrganization(organization)
+          return
+        }
+        let currentOrganization = organization
+        if (organization.workspaceId !== selectedWorkspace.id) {
+          const localSnapshot = readWorkspaceSnapshot(
+            userId,
+            selectedWorkspace.id,
+            organization.workspaceContextId
+          )
+          const snapshot =
+            localSnapshot ??
+            (organization.workspaceId === null
+              ? {
+                  tabs: organization.tabs,
+                  groups: organization.groups,
+                  activeTabId: organization.activeTabId
+                }
+              : undefined)
+          currentOrganization = await window.browser.switchWorkspace(
+            selectedWorkspace.id,
+            snapshot
+          )
+        }
+        if (!active) return
+        setActiveWorkspace(selectedWorkspace)
+        applyOrganization(currentOrganization)
+        setAutoplayMode(currentOrganization.autoplayMode)
+      } catch (error) {
+        if (active) {
+          setErrorMessage(
+            error instanceof Error ? error.message : 'No se pudieron cargar los espacios.'
+          )
+          applyOrganization(organization)
+        }
+      }
+    }
+
     const removeCreatedListener = window.browser.onTabCreated(updateTab)
     const removeUpdatedListener = window.browser.onTabUpdated(updateTab)
     const removeOrganizationListener = window.browser.onOrganizationUpdated(applyOrganization)
@@ -402,21 +716,32 @@ function App(): React.JSX.Element {
           : 'La preferencia se guardó y se aplicará al crear las próximas pestañas.'
       )
     })
-    void window.browser
-      .getTabs()
-      .then((organization) => {
-        applyOrganization(organization)
-        setAutoplayMode(organization.autoplayMode)
-        const activeTab = organization.tabs.find((tab) => tab.id === organization.activeTabId)
-        if (activeTab?.url) {
-          void window.browser
-            .activateTab(activeTab.id)
-            .catch((error: unknown) =>
-              setErrorMessage(
-                error instanceof Error ? error.message : 'No se pudo restaurar la pestaña.'
-              )
-            )
+    const removeAuthListener = window.browser.onAuthChanged(({ user }) => {
+      if (!user) {
+        setWorkspaceUserId(null)
+        setWorkspaces([])
+        setActiveWorkspace(null)
+        return
+      }
+      void window.browser
+        .getTabs()
+        .then((organization) => activateUserWorkspaces(user.id, organization))
+        .catch((error: unknown) =>
+          setErrorMessage(
+            error instanceof Error ? error.message : 'No se pudieron cargar las pestañas.'
+          )
+        )
+    })
+    void Promise.all([window.browser.getTabs(), window.browser.getAuthUser()])
+      .then(([organization, user]) => {
+        if (!active) return
+        if (user) {
+          void activateUserWorkspaces(user.id, organization)
+          return
         }
+        applyOrganization(organization)
+        const currentTab = organization.tabs.find((tab) => tab.id === organization.activeTabId)
+        if (currentTab?.url) void window.browser.activateTab(currentTab.id)
       })
       .catch((error: unknown) =>
         setErrorMessage(
@@ -462,6 +787,7 @@ function App(): React.JSX.Element {
         )
       )
     return () => {
+      active = false
       removeCreatedListener()
       removeUpdatedListener()
       removeOrganizationListener()
@@ -477,6 +803,7 @@ function App(): React.JSX.Element {
       removeAdBlockStatusListener()
       removeBrowserSettingsListener()
       removeAutoplayModeListener()
+      removeAuthListener()
     }
   }, [applyOrganization, updateDownload, updateTab])
 
@@ -666,6 +993,10 @@ function App(): React.JSX.Element {
       void navigate('navegador://history')
       return
     }
+    if (action === 'settings') {
+      void navigate('navegador://settings')
+      return
+    }
     setInternalPage(action)
   }
 
@@ -675,7 +1006,7 @@ function App(): React.JSX.Element {
       style={getAppearanceCssVariables(appearanceSettings)}
     >
       <header
-        className={`z-[1] flex-none bg-[#17181a] ${browserFullscreen || playerFullscreen ? 'hidden' : ''}`}
+        className={`z-[1] flex-none ${browserFullscreen || playerFullscreen ? 'hidden' : ''}`}
       >
         <TabBar
           activeTabId={activeTabId}
@@ -750,8 +1081,22 @@ function App(): React.JSX.Element {
             setInternalPage('extensions')
             setStoreInstallRequest((request) => request + 1)
           }}
+          workspaces={workspaces}
+          activeWorkspace={activeWorkspace}
+          workspaceBusy={workspaceBusy}
+          onSelectWorkspace={(workspace) => void selectWorkspace(workspace)}
+          onCreateWorkspace={createWorkspace}
+          onUpdateWorkspace={updateWorkspace}
+          onDeleteWorkspace={deleteWorkspace}
           tab={activeTab}
         />
+        {!activeTabIsHome && savedGroupsBarDisplay === 'all' && (
+          <SavedTabGroupsBar
+            api={window.browser}
+            onError={setErrorMessage}
+            transparentBackground={false}
+          />
+        )}
       </header>
       <BrowserViewport
         isFloating={viewportOverlay}

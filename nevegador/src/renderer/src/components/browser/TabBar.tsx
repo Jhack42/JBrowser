@@ -277,7 +277,7 @@ function TabBar({
   }
 
   return (
-    <div className="flex h-[var(--tab-strip-height)] items-end gap-1.5 pl-2.5 [-webkit-app-region:drag]">
+    <div className="flex h-[var(--tab-strip-height)] items-end gap-1.5 bg-[#17181a] pl-2.5 [-webkit-app-region:drag]">
       <div
         className={`relative flex min-w-0 flex-1 items-end overflow-x-auto overflow-y-hidden [scrollbar-width:none] [-webkit-overflow-scrolling:touch] [-webkit-app-region:no-drag] ${appendDrop ? 'dock-target' : ''}`}
         onDragOver={(event) => {

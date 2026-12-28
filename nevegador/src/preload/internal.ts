@@ -11,7 +11,8 @@ import type {
   HomeTabPlaybackActivity,
   BrowserSearchSettings,
   BrowserPersistentWallpaperAPI,
-  ElectronAuthUpdate
+  ElectronAuthUpdate,
+  BrowserSettingsAPI
 } from './types'
 
 document.addEventListener('fullscreenchange', () => {
@@ -46,6 +47,15 @@ const browserHistory: BrowserHistoryAPI = {
 
 const browserHome: BrowserHomeAPI = {
   navigate: (input) => ipcRenderer.invoke('home:navigate', input),
+  getSavedTabGroupsBarDisplay: () => ipcRenderer.invoke('browser:get-saved-groups-bar-display'),
+  setSavedTabGroupsBarDisplay: (display) =>
+    ipcRenderer.invoke('browser:set-saved-groups-bar-display', display),
+  onSavedTabGroupsBarDisplayUpdated: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, display: 'home' | 'all'): void =>
+      callback(display)
+    ipcRenderer.on('browser:saved-groups-bar-display-updated', listener)
+    return () => ipcRenderer.removeListener('browser:saved-groups-bar-display-updated', listener)
+  },
   getSavedTabGroups: () => ipcRenderer.invoke('home:get-saved-tab-groups'),
   openSavedTabGroup: (groupId) => ipcRenderer.invoke('home:open-saved-tab-group', groupId),
   deleteSavedTabGroup: (groupId) => ipcRenderer.invoke('home:delete-saved-tab-group', groupId),
@@ -147,6 +157,18 @@ const browserHome: BrowserHomeAPI = {
   }
 }
 
+const browserSettings: BrowserSettingsAPI = {
+  getSavedTabGroupsBarDisplay: () => ipcRenderer.invoke('browser:get-saved-groups-bar-display'),
+  setSavedTabGroupsBarDisplay: (display) =>
+    ipcRenderer.invoke('browser:set-saved-groups-bar-display', display),
+  onSavedTabGroupsBarDisplayUpdated: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, display: 'home' | 'all'): void =>
+      callback(display)
+    ipcRenderer.on('browser:saved-groups-bar-display-updated', listener)
+    return () => ipcRenderer.removeListener('browser:saved-groups-bar-display-updated', listener)
+  }
+}
+
 const browserPersistentWallpaper: BrowserPersistentWallpaperAPI = {
   getPresentations: () => ipcRenderer.invoke('persistent-wallpaper:get-presentations'),
   onPresentationsUpdated: (callback) => {
@@ -175,7 +197,9 @@ const isPersistentWallpaperPlayerPage =
 const isTopLevelInternalPage =
   window.top === window &&
   currentUrl.protocol === 'navegador:' &&
-  (currentUrl.hostname === 'history' || currentUrl.hostname === 'home') &&
+  (currentUrl.hostname === 'history' ||
+    currentUrl.hostname === 'home' ||
+    currentUrl.hostname === 'settings') &&
   (currentUrl.pathname === '' || currentUrl.pathname === '/') &&
   !currentUrl.search &&
   !currentUrl.hash
@@ -187,9 +211,18 @@ if (isPersistentWallpaperPlayerPage && process.contextIsolated) {
 } else if (isTopLevelInternalPage && process.contextIsolated) {
   if (currentUrl.hostname === 'history') {
     contextBridge.exposeInMainWorld('browserHistory', browserHistory)
+  } else if (currentUrl.hostname === 'settings') {
+    contextBridge.exposeInMainWorld('browserSettings', browserSettings)
   } else {
     contextBridge.exposeInMainWorld('browserHome', browserHome)
   }
 } else if (isTopLevelInternalPage) {
-  Object.assign(window, currentUrl.hostname === 'history' ? { browserHistory } : { browserHome })
+  Object.assign(
+    window,
+    currentUrl.hostname === 'history'
+      ? { browserHistory }
+      : currentUrl.hostname === 'settings'
+        ? { browserSettings }
+        : { browserHome }
+  )
 }

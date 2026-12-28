@@ -35,7 +35,8 @@ export default defineConfig({
         input: {
           index: resolve('src/renderer/index.html'),
           history: resolve('src/renderer/history.html'),
-          home: resolve('src/renderer/home.html')
+          home: resolve('src/renderer/home.html'),
+          settings: resolve('src/renderer/settings.html')
         }
       }
     },

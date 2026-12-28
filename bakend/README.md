@@ -215,6 +215,10 @@ The migrated endpoints are:
 - Electron bearer-token auth under `/api/electron/auth`; Google OAuth returns
   through `jbrowser://auth/callback` and exchanges a short-lived, PKCE-bound code
   at `POST /api/electron/auth/google/exchange`
+- Electron workspaces are account-scoped under `/api/electron/workspaces`
+  (`GET`, `POST`, `PUT /{workspaceId}`, `DELETE /{workspaceId}`); saved tab
+  snapshots are available at `GET /{workspaceId}/tabs`. The schema is defined
+  in `doc/base de datos plantilla login.sql`.
 
 Set the following environment variables before using authentication:
 

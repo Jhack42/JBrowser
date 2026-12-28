@@ -176,6 +176,7 @@ public class PestañasController {
             String sessionId,
             String windowId,
             String workspaceWindowId,
+            String workspaceId,
             List<GroupRequest> groups,
             List<TabRequest> tabs) {
     }
@@ -235,13 +236,14 @@ public class PestañasController {
         if (!sessionBelongsToUser(sessionId, user.get().id, deviceId)) {
             return support.error(403, "La sesión del navegador no pertenece al usuario");
         }
-        UUID workspaceId = ensureWorkspace(user.get().id);
+        UUID workspaceId = ensureWorkspace(user.get().id, request.workspaceId());
+        if (workspaceId == null) return support.error(404, "El espacio no existe");
         entityManager.createNativeQuery("""
                 INSERT INTO browser_sessions
                     (id, user_id, device_id, workspace_id, started_at, last_activity_at)
                 VALUES (:id, :userId, :deviceId, :workspaceId, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                 ON CONFLICT (id) DO UPDATE
-                SET workspace_id = COALESCE(browser_sessions.workspace_id, EXCLUDED.workspace_id),
+                SET workspace_id = EXCLUDED.workspace_id,
                     last_activity_at = CURRENT_TIMESTAMP
                 WHERE browser_sessions.user_id = EXCLUDED.user_id
                   AND browser_sessions.device_id = EXCLUDED.device_id
@@ -323,6 +325,7 @@ public class PestañasController {
         if (request == null || parseUuid(request.installationId()) == null
                 || parseUuid(request.sessionId()) == null || parseUuid(request.windowId()) == null
                 || parseUuid(request.workspaceWindowId()) == null
+                || (request.workspaceId() != null && parseUuid(request.workspaceId()) == null)
                 || request.groups() == null || request.tabs() == null
                 || request.groups().size() > 200 || request.tabs().size() > 1000) {
             return "Los datos del grupo de pestañas no son válidos";
@@ -386,7 +389,18 @@ public class PestañasController {
         return count.longValue() == 0;
     }
 
-    private UUID ensureWorkspace(long userId) {
+    private UUID ensureWorkspace(long userId, String requestedWorkspaceId) {
+        if (requestedWorkspaceId != null) {
+            UUID workspaceId = parseUuid(requestedWorkspaceId);
+            List<?> owned = entityManager.createNativeQuery("""
+                    SELECT id FROM user_browser_workspaces
+                    WHERE id = :workspaceId AND user_id = :userId
+                    """)
+                    .setParameter("workspaceId", workspaceId)
+                    .setParameter("userId", userId)
+                    .getResultList();
+            return owned.isEmpty() ? null : (UUID) owned.get(0);
+        }
         List<?> existing = entityManager.createNativeQuery("""
                 SELECT id FROM user_browser_workspaces
                 WHERE user_id = :userId

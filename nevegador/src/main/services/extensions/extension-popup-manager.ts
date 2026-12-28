@@ -388,6 +388,20 @@ export class ExtensionPopupManager {
     if (menuWindow && !menuWindow.isDestroyed()) menuWindow.close()
   }
 
+  resizeTabGroupMenu(parent: BrowserWindow, requestedHeight: number): void {
+    const menuWindow = this.tabGroupMenuWindows.get(parent.webContents.id)
+    if (!menuWindow || menuWindow.isDestroyed()) return
+
+    const bounds = menuWindow.getBounds()
+    const workArea = screen.getDisplayNearestPoint({ x: bounds.x, y: bounds.y }).workArea
+    const height = Math.min(workArea.height, Math.max(180, Math.ceil(requestedHeight)))
+    const y = Math.min(
+      Math.max(bounds.y, workArea.y),
+      workArea.y + workArea.height - height
+    )
+    menuWindow.setBounds({ ...bounds, y, height })
+  }
+
   async openTabContextMenu(
     parent: BrowserWindow,
     tabId: string,

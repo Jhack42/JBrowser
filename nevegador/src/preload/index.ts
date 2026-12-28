@@ -19,12 +19,46 @@ import type {
   BrowserHomeBackground,
   BrowserHomeShortcut,
   BrowserOrganization,
+  SavedTabGroupsBarDisplay,
   BrowserUpdateState,
-  TabGroup
+  TabGroup,
+  BrowserWorkspace,
+  BrowserWorkspaceInput,
+  BrowserWorkspaceSnapshot,
+  ElectronAuthUser,
+  ElectronAuthUpdate
 } from './types'
 
 const browser: BrowserAPI = {
+  getSavedTabGroupsBarDisplay: () => ipcRenderer.invoke('browser:get-saved-groups-bar-display'),
+  setSavedTabGroupsBarDisplay: (display) =>
+    ipcRenderer.invoke('browser:set-saved-groups-bar-display', display),
+  onSavedTabGroupsBarDisplayUpdated: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      display: SavedTabGroupsBarDisplay
+    ): void => callback(display)
+    ipcRenderer.on('browser:saved-groups-bar-display-updated', listener)
+    return () => ipcRenderer.removeListener('browser:saved-groups-bar-display-updated', listener)
+  },
   getTabs: () => ipcRenderer.invoke('browser:get-tabs'),
+  getAuthUser: (): Promise<ElectronAuthUser | null> =>
+    ipcRenderer.invoke('browser:get-auth-user'),
+  onAuthChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, update: ElectronAuthUpdate): void =>
+      callback(update)
+    ipcRenderer.on('home:auth:changed', listener)
+    return () => ipcRenderer.removeListener('home:auth:changed', listener)
+  },
+  getWorkspaces: (): Promise<BrowserWorkspace[]> => ipcRenderer.invoke('browser:get-workspaces'),
+  createWorkspace: (workspace: BrowserWorkspaceInput): Promise<BrowserWorkspace> =>
+    ipcRenderer.invoke('browser:create-workspace', workspace),
+  updateWorkspace: (id: string, workspace: BrowserWorkspaceInput): Promise<BrowserWorkspace> =>
+    ipcRenderer.invoke('browser:update-workspace', id, workspace),
+  deleteWorkspace: (id: string): Promise<void> =>
+    ipcRenderer.invoke('browser:delete-workspace', id),
+  switchWorkspace: (id: string, snapshot?: BrowserWorkspaceSnapshot) =>
+    ipcRenderer.invoke('browser:switch-workspace', id, snapshot),
   getDownloads: () => ipcRenderer.invoke('browser:get-downloads'),
   getUpdateState: () => ipcRenderer.invoke('browser-update:get-state'),
   checkForUpdates: () => ipcRenderer.invoke('browser-update:check'),
@@ -44,6 +78,15 @@ const browser: BrowserAPI = {
     ipcRenderer.invoke('browser:create-tab-group', tabId, title, color),
   updateTabGroup: (groupId, updates) =>
     ipcRenderer.invoke('browser:update-tab-group', groupId, updates),
+  copyText: (text) => ipcRenderer.invoke('browser:copy-text', text),
+  getSavedTabGroups: () => ipcRenderer.invoke('browser:get-saved-tab-groups'),
+  openSavedTabGroup: (groupId) => ipcRenderer.invoke('browser:open-saved-tab-group', groupId),
+  deleteSavedTabGroup: (groupId) => ipcRenderer.invoke('browser:delete-saved-tab-group', groupId),
+  onSavedTabGroupsUpdated: (callback) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('browser:saved-tab-groups-updated', listener)
+    return () => ipcRenderer.removeListener('browser:saved-tab-groups-updated', listener)
+  },
   removeTabGroup: (groupId) => ipcRenderer.invoke('browser:remove-tab-group', groupId),
   deleteTabGroup: (groupId) => ipcRenderer.invoke('browser:delete-tab-group', groupId),
   moveTabGroupToWindow: (groupId) =>
@@ -54,6 +97,7 @@ const browser: BrowserAPI = {
   closeTabGroup: (groupId) => ipcRenderer.invoke('browser:close-tab-group', groupId),
   openTabGroupMenu: (groupId, point) =>
     ipcRenderer.invoke('browser:open-tab-group-menu', groupId, point),
+  resizeTabGroupMenu: (height) => ipcRenderer.invoke('browser:resize-tab-group-menu', height),
   closeTabGroupMenu: () => ipcRenderer.invoke('browser:close-tab-group-menu'),
   openTabContextMenu: (tabId, point) =>
     ipcRenderer.invoke('browser:open-tab-context-menu', tabId, point),

@@ -35,7 +35,11 @@ import Image from "next/image";
 import { usePlayer, type PlayerVideo } from "@/context/PlayerContext";
 import { getApiUrl, normalizeMinioUrl } from "@/lib/config";
 import { getSelectedChannelId } from "@/lib/playlist-service";
-import { clearCinematicLighting, syncCinematicLighting } from "@/lib/cinematic-lighting";
+import {
+	clearCinematicLighting,
+	createCinematicLightingGeometry,
+	syncCinematicLighting,
+} from "@/lib/cinematic-lighting";
 
 function formatTime(seconds: number) {
 	const m = Math.floor(seconds / 60);
@@ -490,8 +494,27 @@ export default function Player() {
 			topRightColor: cinematicColors.topRight,
 			bottomLeftColor: cinematicColors.bottomLeft,
 			bottomRightColor: cinematicColors.bottomRight,
+			geometry: fullVideoBounds
+				? createCinematicLightingGeometry(
+					fullVideoBounds,
+					Math.round(Math.min(fullVideoBounds.width, fullVideoBounds.height) * 0.1),
+					Math.max(
+						24,
+						Math.round(Math.min(fullVideoBounds.width, fullVideoBounds.height) * 0.34),
+					),
+				)
+				: undefined,
 		});
-	}, [cinematicColors, cinematicEnabled, cinematicMode, currentVideo, isFullPlayer, isWideScreen, pathname]);
+	}, [
+		cinematicColors,
+		cinematicEnabled,
+		cinematicMode,
+		currentVideo,
+		fullVideoBounds,
+		isFullPlayer,
+		isWideScreen,
+		pathname,
+	]);
 
 	useEffect(() => clearCinematicLighting, []);
 

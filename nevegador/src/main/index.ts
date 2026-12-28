@@ -40,6 +40,7 @@ import type {
   BrowserHistoryQuery,
   BrowserHomeBackground,
   SavedTabGroupsBarDisplay,
+  CinematicLightingRenderer,
   BrowserHomeShortcut,
   BrowserOrganization,
   BrowserWorkspace,
@@ -162,6 +163,7 @@ const YOUTUBE_APP_REFERRER = 'https://com.navegador.desktop/'
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 let currentHomeBackground: BrowserHomeBackground = 'blue'
 let currentSavedTabGroupsBarDisplay: SavedTabGroupsBarDisplay = 'home'
+let currentCinematicLightingRenderer: CinematicLightingRenderer = 'css'
 const sessions = new Map<number, WindowSession>()
 let activeBrowserHistorySessionId: string | undefined
 const persistedWindows = new Map<string, PersistedWindowState>()
@@ -263,6 +265,7 @@ function broadcastElectronAuthUpdate(update: ElectronAuthUpdate): void {
           void synchronizeTabGroups(browserSession)
         }
       })
+
     browserHistoryDeviceRegistrationTask = registrationTask
     void registrationTask.catch((error: unknown) => {
       browserHistorySyncError =
@@ -353,6 +356,7 @@ interface PersistedBrowserState {
   defaultSearchEngineId: string | null
   homeUrl: string
   savedTabGroupsBarDisplay?: SavedTabGroupsBarDisplay
+  cinematicLightingRenderer?: CinematicLightingRenderer
   windows: PersistedWindowState[]
 }
 
@@ -624,6 +628,7 @@ function persistBrowserState(session?: WindowSession): void {
       defaultSearchEngineId: organization?.defaultSearchEngineId ?? currentDefaultSearchEngineId,
       homeUrl: organization?.homeUrl ?? currentHomeUrl,
       savedTabGroupsBarDisplay: currentSavedTabGroupsBarDisplay,
+      cinematicLightingRenderer: currentCinematicLightingRenderer,
       windows
     }
     writeFileSync(temporaryPath, JSON.stringify(state))
@@ -981,6 +986,8 @@ function readPersistedState(): PersistedBrowserState | undefined {
       ...primaryWindow,
       savedTabGroupsBarDisplay:
         candidate.savedTabGroupsBarDisplay === 'all' ? 'all' : 'home',
+      cinematicLightingRenderer:
+        candidate.cinematicLightingRenderer === 'canvas' ? 'canvas' : 'css',
       autoplayMode: isAutoplayMode(candidate.autoplayMode)
         ? candidate.autoplayMode
         : defaultAutoplayMode,
@@ -5130,6 +5137,41 @@ ipcMain.handle('browser:set-saved-groups-bar-display', (event, display: unknown)
   }
 })
 
+ipcMain.handle(
+  'browser:get-cinematic-lighting-renderer',
+  (event): CinematicLightingRenderer => {
+    getSettingsOwner(event.sender)
+    return currentCinematicLightingRenderer
+  }
+)
+
+ipcMain.handle(
+  'browser:set-cinematic-lighting-renderer',
+  (event, renderer: unknown): void => {
+    const owner = getSettingsOwner(event.sender)
+    if (renderer !== 'css' && renderer !== 'canvas') {
+      throw new Error('La opción de iluminación cinematográfica no es válida.')
+    }
+    if (currentCinematicLightingRenderer === renderer) return
+    currentCinematicLightingRenderer = renderer
+    persistBrowserState(owner)
+    for (const browserSession of sessions.values()) {
+      if (!browserSession.window.isDestroyed()) {
+        browserSession.window.webContents.send(
+          'browser:cinematic-lighting-renderer-updated',
+          renderer
+        )
+      }
+      for (const tab of browserSession.tabs.values()) {
+        const contents = tab.view?.webContents
+        if (contents && !contents.isDestroyed() && isSettingsUrl(contents.getURL())) {
+          contents.send('browser:cinematic-lighting-renderer-updated', renderer)
+        }
+      }
+    }
+  }
+)
+
 ipcMain.handle('browser:open-saved-tab-group', async (event, groupId: unknown) =>
   openSavedTabGroup(getSession(event.sender.id), groupId)
 )
@@ -5849,6 +5891,8 @@ app.whenReady().then(async () => {
   const restoredState = readPersistedState()
   currentAutoplayMode = restoredState?.autoplayMode ?? defaultAutoplayMode
   currentSavedTabGroupsBarDisplay = restoredState?.savedTabGroupsBarDisplay ?? 'home'
+  currentCinematicLightingRenderer =
+    restoredState?.cinematicLightingRenderer ?? 'css'
   currentSearchEngines = restoredState?.searchEngines ?? []
   currentDefaultSearchEngineId = restoredState?.defaultSearchEngineId ?? null
   currentHomeUrl = restoredState?.homeUrl ?? ''
@@ -5892,6 +5936,8 @@ app.whenReady().then(async () => {
       currentAutoplayMode = state?.autoplayMode ?? currentAutoplayMode
       currentSavedTabGroupsBarDisplay =
         state?.savedTabGroupsBarDisplay ?? currentSavedTabGroupsBarDisplay
+      currentCinematicLightingRenderer =
+        state?.cinematicLightingRenderer ?? currentCinematicLightingRenderer
       currentSearchEngines = state?.searchEngines ?? currentSearchEngines
       currentDefaultSearchEngineId = state?.defaultSearchEngineId ?? currentDefaultSearchEngineId
       currentHomeUrl = state?.homeUrl ?? currentHomeUrl

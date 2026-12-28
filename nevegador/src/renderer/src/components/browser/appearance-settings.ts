@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 
 export type BrowserChromeProfile = 'compact' | 'normal' | 'comfortable' | 'custom'
+export type { CinematicLightingRenderer } from '../../../../preload/types'
 
 export interface BrowserAppearanceSettings {
   profile: BrowserChromeProfile

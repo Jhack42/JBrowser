@@ -311,12 +311,21 @@ export interface ElectronRegistrationResult {
 
 export type BrowserHomeBackground = 'blue' | 'violet' | 'green'
 export type SavedTabGroupsBarDisplay = 'home' | 'all'
+export type CinematicLightingRenderer = 'css' | 'canvas'
 
 export interface SavedTabGroupsBarSettingsAPI {
   getSavedTabGroupsBarDisplay: () => Promise<SavedTabGroupsBarDisplay>
   setSavedTabGroupsBarDisplay: (display: SavedTabGroupsBarDisplay) => Promise<void>
   onSavedTabGroupsBarDisplayUpdated: (
     callback: (display: SavedTabGroupsBarDisplay) => void
+  ) => () => void
+}
+
+export interface CinematicLightingSettingsAPI {
+  getCinematicLightingRenderer: () => Promise<CinematicLightingRenderer>
+  setCinematicLightingRenderer: (renderer: CinematicLightingRenderer) => Promise<void>
+  onCinematicLightingRendererUpdated: (
+    callback: (renderer: CinematicLightingRenderer) => void
   ) => () => void
 }
 
@@ -676,7 +685,7 @@ export interface BrowserUpdateState {
 
 export type HistoryAction = 'back' | 'forward' | 'reload' | 'stop'
 
-export interface BrowserAPI extends SavedTabGroupsBarSettingsAPI {
+export interface BrowserAPI extends SavedTabGroupsBarSettingsAPI, CinematicLightingSettingsAPI {
   getTabs: () => Promise<BrowserOrganization>
   getAuthUser: () => Promise<ElectronAuthUser | null>
   onAuthChanged: (callback: (update: ElectronAuthUpdate) => void) => () => void
@@ -816,6 +825,6 @@ export interface BrowserAPI extends SavedTabGroupsBarSettingsAPI {
   onPlayerFullscreenChanged: (callback: (fullscreen: boolean) => void) => () => void
 }
 
-export interface BrowserSettingsAPI extends SavedTabGroupsBarSettingsAPI {}
+export interface BrowserSettingsAPI extends SavedTabGroupsBarSettingsAPI, CinematicLightingSettingsAPI {}
 
 export type { ElectronAPI }

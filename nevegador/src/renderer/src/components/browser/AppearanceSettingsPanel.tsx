@@ -1,5 +1,6 @@
 import {
   APPEARANCE_PROFILES,
+  type CinematicLightingRenderer,
   type BrowserAppearanceSettings,
   type BrowserChromeProfile
 } from './appearance-settings'
@@ -7,6 +8,8 @@ import {
 interface AppearanceSettingsPanelProps {
   settings: BrowserAppearanceSettings
   onChange: (settings: BrowserAppearanceSettings) => void
+  cinematicLightingRenderer: CinematicLightingRenderer
+  onCinematicLightingRendererChange: (renderer: CinematicLightingRenderer) => void
 }
 
 const profiles: {
@@ -34,7 +37,9 @@ const dimensions: {
 
 function AppearanceSettingsPanel({
   settings,
-  onChange
+  onChange,
+  cinematicLightingRenderer,
+  onCinematicLightingRendererChange
 }: AppearanceSettingsPanelProps): React.JSX.Element {
   return (
     <section className="appearance-settings-card">
@@ -87,6 +92,35 @@ function AppearanceSettingsPanel({
       <p className="appearance-settings-note">
         Las medidas están expresadas en píxeles CSS; Windows las adapta según la escala de pantalla.
       </p>
+      <fieldset className="autoplay-options">
+        <legend>Iluminación de la barra superior</legend>
+        <label className={`autoplay-option${cinematicLightingRenderer === 'css' ? ' selected' : ''}`}>
+          <input
+            checked={cinematicLightingRenderer === 'css'}
+            name="cinematic-lighting-renderer"
+            onChange={() => onCinematicLightingRendererChange('css')}
+            type="radio"
+            value="css"
+          />
+          <span className="autoplay-option-copy">
+            <strong>Actual (CSS)</strong>
+            <small>Usa el resplandor CSS existente con los colores enviados por el sitio.</small>
+          </span>
+        </label>
+        <label className={`autoplay-option${cinematicLightingRenderer === 'canvas' ? ' selected' : ''}`}>
+          <input
+            checked={cinematicLightingRenderer === 'canvas'}
+            name="cinematic-lighting-renderer"
+            onChange={() => onCinematicLightingRendererChange('canvas')}
+            type="radio"
+            value="canvas"
+          />
+          <span className="autoplay-option-copy">
+            <strong>Canvas del navegador</strong>
+            <small>Renderiza en vivo la paleta y el modo que envía el sitio, solo en las barras superiores.</small>
+          </span>
+        </label>
+      </fieldset>
     </section>
   )
 }

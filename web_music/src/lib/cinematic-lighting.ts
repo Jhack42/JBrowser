@@ -10,6 +10,30 @@ export type BrowserCinematicLightingState = {
 	topRightColor: string;
 	bottomLeftColor: string;
 	bottomRightColor: string;
+	geometry?: BrowserCinematicLightingGeometry;
+};
+
+export type BrowserCinematicLightingPoint = {
+	x: number;
+	y: number;
+};
+
+export type BrowserCinematicLightingGeometry = {
+	sourceWidth: number;
+	sourceHeight: number;
+	glowOffset: number;
+	glowThickness: number;
+	points: {
+		center: BrowserCinematicLightingPoint;
+		left: BrowserCinematicLightingPoint;
+		right: BrowserCinematicLightingPoint;
+		top: BrowserCinematicLightingPoint;
+		bottom: BrowserCinematicLightingPoint;
+		topLeft: BrowserCinematicLightingPoint;
+		topRight: BrowserCinematicLightingPoint;
+		bottomLeft: BrowserCinematicLightingPoint;
+		bottomRight: BrowserCinematicLightingPoint;
+	};
 };
 
 const CINEMATIC_SAMPLE_SIZE = 96;
@@ -20,7 +44,43 @@ function rgbToString({ red, green, blue }: RgbColor): string {
 	return `rgb(${Math.round(red)}, ${Math.round(green)}, ${Math.round(blue)})`;
 }
 
-export function createCinematicLightingState(image: HTMLImageElement): BrowserCinematicLightingState {
+export function createCinematicLightingGeometry(
+	bounds: Pick<DOMRectReadOnly, "x" | "y" | "width" | "height">,
+	glowOffset: number,
+	glowThickness: number,
+): BrowserCinematicLightingGeometry {
+	const sourceWidth = window.innerWidth;
+	const sourceHeight = window.innerHeight;
+	const left = bounds.x;
+	const right = bounds.x + bounds.width;
+	const top = bounds.y;
+	const bottom = bounds.y + bounds.height;
+	const centerX = bounds.x + bounds.width / 2;
+	const centerY = bounds.y + bounds.height / 2;
+
+	return {
+		sourceWidth,
+		sourceHeight,
+		glowOffset,
+		glowThickness,
+		points: {
+			center: { x: centerX, y: centerY },
+			left: { x: left - glowOffset, y: centerY },
+			right: { x: right + glowOffset, y: centerY },
+			top: { x: centerX, y: top - glowOffset },
+			bottom: { x: centerX, y: bottom + glowOffset },
+			topLeft: { x: left - glowOffset, y: top - glowOffset },
+			topRight: { x: right + glowOffset, y: top - glowOffset },
+			bottomLeft: { x: left - glowOffset, y: bottom + glowOffset },
+			bottomRight: { x: right + glowOffset, y: bottom + glowOffset },
+		},
+	};
+}
+
+export function createCinematicLightingState(
+	image: HTMLImageElement,
+	geometry?: BrowserCinematicLightingGeometry,
+): BrowserCinematicLightingState {
 	if (!image.complete || image.naturalWidth === 0 || image.naturalHeight === 0) {
 		throw new Error("La portada todavía no está disponible para analizar sus colores.");
 	}
@@ -91,6 +151,7 @@ export function createCinematicLightingState(image: HTMLImageElement): BrowserCi
 		topRightColor: rgbToString(topRightColor),
 		bottomLeftColor: rgbToString(bottomLeftColor),
 		bottomRightColor: rgbToString(bottomRightColor),
+		geometry,
 	};
 }
 

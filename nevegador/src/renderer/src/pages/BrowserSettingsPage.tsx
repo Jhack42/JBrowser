@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { ChevronRight, MonitorCog, Search, Settings2 } from 'lucide-react'
-import type { SavedTabGroupsBarDisplay } from '../../../preload/types'
+import type {
+  CinematicLightingRenderer,
+  SavedTabGroupsBarDisplay
+} from '../../../preload/types'
 
 const displayOptions: {
   value: SavedTabGroupsBarDisplay
@@ -21,14 +24,21 @@ const displayOptions: {
 
 function BrowserSettingsPage(): React.JSX.Element {
   const [display, setDisplay] = useState<SavedTabGroupsBarDisplay>('home')
+  const [cinematicLightingRenderer, setCinematicLightingRenderer] =
+    useState<CinematicLightingRenderer>('css')
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
 
   useEffect(() => {
     let active = true
-    const unsubscribe = window.browserSettings.onSavedTabGroupsBarDisplayUpdated((nextDisplay) => {
-      if (active) setDisplay(nextDisplay)
-    })
+    const unsubscribeDisplay =
+      window.browserSettings.onSavedTabGroupsBarDisplayUpdated((nextDisplay) => {
+        if (active) setDisplay(nextDisplay)
+      })
+    const unsubscribeCinematicLighting =
+      window.browserSettings.onCinematicLightingRendererUpdated((renderer) => {
+        if (active) setCinematicLightingRenderer(renderer)
+      })
     void window.browserSettings
       .getSavedTabGroupsBarDisplay()
       .then((savedDisplay) => {
@@ -43,9 +53,24 @@ function BrowserSettingsPage(): React.JSX.Element {
           )
         }
       })
+    void window.browserSettings
+      .getCinematicLightingRenderer()
+      .then((renderer) => {
+        if (active) setCinematicLightingRenderer(renderer)
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : 'No se pudo cargar la opción de iluminación cinematográfica.'
+          )
+        }
+      })
     return () => {
       active = false
-      unsubscribe()
+      unsubscribeDisplay()
+      unsubscribeCinematicLighting()
     }
   }, [])
 
@@ -61,8 +86,24 @@ function BrowserSettingsPage(): React.JSX.Element {
         )
       )
   }
+  const changeCinematicLightingRenderer = (
+    renderer: CinematicLightingRenderer
+  ): void => {
+    setError('')
+    void window.browserSettings
+      .setCinematicLightingRenderer(renderer)
+      .catch((cause: unknown) =>
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : 'No se pudo guardar la opción de iluminación cinematográfica.'
+        )
+      )
+  }
   const showSavedGroupSetting =
     !query.trim() || /grupo|guardad|barra|apariencia/i.test(query.trim())
+  const showCinematicLightingSetting =
+    !query.trim() || /iluminación|cinematográfica|canvas|barra|apariencia/i.test(query.trim())
 
   return (
     <div className="flex h-full min-h-0 bg-[#202124] text-[#e8eaed]">
@@ -134,10 +175,63 @@ function BrowserSettingsPage(): React.JSX.Element {
                 </div>
               </div>
             </section>
-          ) : (
+          ) : !showCinematicLightingSetting ? (
             <p className="rounded-xl border border-white/[0.08] bg-[#292a2d] px-5 py-6 text-sm text-[#bdc1c6]">
               No se encontraron ajustes para “{query}”.
             </p>
+          ) : null}
+
+          {showCinematicLightingSetting && (
+            <section className="mt-6" aria-labelledby="cinematic-lighting-title">
+              <h2 className="mb-3 text-sm font-medium text-[#bdc1c6]">Iluminación</h2>
+              <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#292a2d]">
+                <div className="px-5 py-4">
+                  <h3 className="text-sm font-medium text-[#e8eaed]" id="cinematic-lighting-title">
+                    Iluminación cinematográfica de la barra superior
+                  </h3>
+                  <p className="mt-1 text-xs leading-5 text-[#bdc1c6]">
+                    Elige cómo Navegador muestra los colores enviados por la página activa.
+                  </p>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-[#5f6368] p-4">
+                      <input
+                        checked={cinematicLightingRenderer === 'css'}
+                        className="mt-0.5"
+                        name="cinematic-lighting-renderer"
+                        onChange={() => changeCinematicLightingRenderer('css')}
+                        type="radio"
+                        value="css"
+                      />
+                      <span>
+                        <strong className="block text-sm text-[#e8eaed]">Actual (CSS)</strong>
+                        <small className="mt-1 block text-xs leading-5 text-[#bdc1c6]">
+                          Usa el resplandor CSS existente con los colores enviados por el sitio.
+                        </small>
+                      </span>
+                    </label>
+                    <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-[#5f6368] p-4">
+                      <input
+                        checked={cinematicLightingRenderer === 'canvas'}
+                        className="mt-0.5"
+                        name="cinematic-lighting-renderer"
+                        onChange={() => changeCinematicLightingRenderer('canvas')}
+                        type="radio"
+                        value="canvas"
+                      />
+                      <span>
+                        <strong className="block text-sm text-[#e8eaed]">
+                          Canvas del navegador
+                        </strong>
+                        <small className="mt-1 block text-xs leading-5 text-[#bdc1c6]">
+                          Dibuja en vivo la paleta y el modo enviados por la página, solo en la barra
+                          superior.
+                        </small>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </section>
           )}
 
           {error && (

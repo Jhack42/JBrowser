@@ -30,8 +30,10 @@ import {
   getAppearanceCssVariables,
   normalizeAppearanceSettings,
   readAppearanceSettings,
+  type CinematicLightingRenderer,
   type BrowserAppearanceSettings
 } from './components/browser/appearance-settings'
+import CinematicLightingCanvas from './components/browser/CinematicLightingCanvas'
 import NavigationBar from './components/browser/NavigationBar'
 import TabBar from './components/browser/TabBar'
 import { updateService } from './services/update-service'
@@ -118,6 +120,8 @@ function App(): React.JSX.Element {
     useState<SavedTabGroupsBarDisplay>('home')
   const [appearanceSettings, setAppearanceSettings] =
     useState<BrowserAppearanceSettings>(readAppearanceSettings)
+  const [cinematicLightingRenderer, setCinematicLightingRenderer] =
+    useState<CinematicLightingRenderer>('css')
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() => readItems(BOOKMARKS_KEY))
   const [downloads, setDownloads] = useState<BrowserDownload[]>([])
   const [updateState, setUpdateState] = useState<BrowserUpdateState | null>(null)
@@ -178,6 +182,20 @@ function App(): React.JSX.Element {
     }
   }, [])
 
+  const updateCinematicLightingRenderer = useCallback(
+    (renderer: CinematicLightingRenderer): void => {
+      setCinematicLightingRenderer(renderer)
+      void window.browser.setCinematicLightingRenderer(renderer).catch((error: unknown) =>
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : 'No se pudo guardar el modo de iluminación cinematográfica.'
+        )
+      )
+    },
+    []
+  )
+
   useEffect(() => {
     let active = true
     const unsubscribe = window.browser.onSavedTabGroupsBarDisplayUpdated(setSavedGroupsBarDisplay)
@@ -191,6 +209,29 @@ function App(): React.JSX.Element {
           error instanceof Error
             ? error.message
             : 'No se pudo cargar la configuración de los grupos guardados.'
+        )
+      )
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    const unsubscribe = window.browser.onCinematicLightingRendererUpdated((renderer) => {
+      if (active) setCinematicLightingRenderer(renderer)
+    })
+    void window.browser
+      .getCinematicLightingRenderer()
+      .then((renderer) => {
+        if (active) setCinematicLightingRenderer(renderer)
+      })
+      .catch((error: unknown) =>
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : 'No se pudo cargar el modo de iluminación cinematográfica.'
         )
       )
     return () => {
@@ -834,8 +875,11 @@ function App(): React.JSX.Element {
       style={chromeStyle}
     >
       <header
-        className={`browser-chrome-header z-[1] flex-none ${activeCinematicLighting ? 'has-cinematic-light' : ''} ${browserFullscreen || playerFullscreen ? 'hidden' : ''}`}
+        className={`browser-chrome-header z-[1] flex-none ${activeCinematicLighting ? 'has-cinematic-light' : ''} ${cinematicLightingRenderer === 'canvas' ? 'canvas-cinematic-light' : ''} ${browserFullscreen || playerFullscreen ? 'hidden' : ''}`}
       >
+        {cinematicLightingRenderer === 'canvas' && activeCinematicLighting && (
+          <CinematicLightingCanvas state={activeCinematicLighting} />
+        )}
         <TabBar
           activeTabId={activeTabId}
           onClose={(id) => void closeTab(id)}
@@ -929,6 +973,7 @@ function App(): React.JSX.Element {
         autoplayMode={pendingAutoplayMode ?? autoplayMode}
         autoplayNotice={autoplayNotice}
         appearanceSettings={appearanceSettings}
+        cinematicLightingRenderer={cinematicLightingRenderer}
         bookmarks={bookmarks}
         downloads={downloads}
         internalPage={internalPage}
@@ -936,6 +981,7 @@ function App(): React.JSX.Element {
         onNavigate={(url) => void navigate(url)}
         onAdBlockSettingsChange={(settings) => void updateAdBlockSettings(settings)}
         onAppearanceSettingsChange={updateAppearanceSettings}
+        onCinematicLightingRendererChange={updateCinematicLightingRenderer}
         onAutoplayModeChange={(mode) => {
           if (mode === autoplayMode) return
           setAutoplayNotice('')

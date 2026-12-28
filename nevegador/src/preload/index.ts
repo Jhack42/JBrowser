@@ -20,6 +20,7 @@ import type {
   BrowserHomeShortcut,
   BrowserOrganization,
   SavedTabGroupsBarDisplay,
+  CinematicLightingRenderer,
   BrowserUpdateState,
   TabGroup,
   BrowserWorkspace,
@@ -41,6 +42,18 @@ const browser: BrowserAPI = {
     ): void => callback(display)
     ipcRenderer.on('browser:saved-groups-bar-display-updated', listener)
     return () => ipcRenderer.removeListener('browser:saved-groups-bar-display-updated', listener)
+  },
+  getCinematicLightingRenderer: () =>
+    ipcRenderer.invoke('browser:get-cinematic-lighting-renderer'),
+  setCinematicLightingRenderer: (renderer: CinematicLightingRenderer) =>
+    ipcRenderer.invoke('browser:set-cinematic-lighting-renderer', renderer),
+  onCinematicLightingRendererUpdated: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      renderer: CinematicLightingRenderer
+    ): void => callback(renderer)
+    ipcRenderer.on('browser:cinematic-lighting-renderer-updated', listener)
+    return () => ipcRenderer.removeListener('browser:cinematic-lighting-renderer-updated', listener)
   },
   getTabs: () => ipcRenderer.invoke('browser:get-tabs'),
   getAuthUser: (): Promise<ElectronAuthUser | null> =>

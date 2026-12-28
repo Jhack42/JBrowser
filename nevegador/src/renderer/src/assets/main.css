@@ -68,9 +68,38 @@ body.browser-viewport-overlay {
     );
 }
 
+.browser-chrome-header.has-cinematic-light.canvas-cinematic-light {
+  background: transparent;
+}
+
 .browser-chrome-header.has-cinematic-light > div,
 .browser-chrome-header.has-cinematic-light > section {
+  position: relative;
+  z-index: 1;
   background-color: transparent;
+}
+
+.browser-chrome-header.has-cinematic-light.canvas-cinematic-light .tab-item {
+  background-color: transparent;
+}
+
+.browser-chrome-header.has-cinematic-light.canvas-cinematic-light .tab-item:hover {
+  background-color: color-mix(in srgb, #242528 72%, transparent);
+}
+
+.browser-chrome-header.has-cinematic-light.canvas-cinematic-light .tab-item::after {
+  background-color: transparent;
+}
+
+.cinematic-light-canvas {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
 }
 
 button,

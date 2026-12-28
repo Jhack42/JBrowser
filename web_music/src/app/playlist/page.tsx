@@ -12,7 +12,12 @@ import { getLocalStreamUrl, getRecommendedMusicVideos, getVideoManifestUrl, type
 import { getMusicLikes } from "@/lib/music-like-service";
 import { normalizeMinioUrl } from "@/lib/config";
 import { getMyPlaylistVideos, getMyPlaylists, getPlaylistBySlug, getSelectedChannelId, type MusicPlaylistVideo } from "@/lib/playlist-service";
-import { clearCinematicLighting, createCinematicLightingState, syncCinematicLighting } from "@/lib/cinematic-lighting";
+import {
+	clearCinematicLighting,
+	createCinematicLightingGeometry,
+	createCinematicLightingState,
+	syncCinematicLighting,
+} from "@/lib/cinematic-lighting";
 
 type PlaylistView = {
 	nombre: string;
@@ -205,12 +210,31 @@ function PlaylistContent() {
 		const coverUrl = new URL(cover, window.location.href).href;
 		rootStyle.setProperty("--playlist-cover-image", `url("${coverUrl}")`);
 		let active = true;
+		let frame = 0;
+		let currentState: ReturnType<typeof createCinematicLightingState> | null = null;
 		const image = new window.Image();
 		image.crossOrigin = "anonymous";
+
+		const sendLighting = () => {
+			if (!active || !currentState) return;
+			const state = currentState;
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() => {
+				if (!active) return;
+				const source = document.querySelector<HTMLElement>(".app-shell");
+				const bounds = source?.getBoundingClientRect();
+				const geometry = bounds
+					? createCinematicLightingGeometry(bounds, 0, 70)
+					: undefined;
+				syncCinematicLighting({ ...state, geometry });
+			});
+		};
+
 		image.onload = () => {
 			if (!active) return;
 			try {
-				syncCinematicLighting(createCinematicLightingState(image));
+				currentState = createCinematicLightingState(image);
+				sendLighting();
 			} catch (error) {
 				console.warn("No se pudo analizar la portada para la iluminación cinematográfica:", error);
 				clearCinematicLighting();
@@ -222,9 +246,16 @@ function PlaylistContent() {
 			clearCinematicLighting();
 		};
 		image.src = coverUrl;
+		const source = document.querySelector<HTMLElement>(".app-shell");
+		const observer = source ? new ResizeObserver(sendLighting) : null;
+		if (source) observer?.observe(source);
+		window.addEventListener("resize", sendLighting);
 
 		return () => {
 			active = false;
+			cancelAnimationFrame(frame);
+			observer?.disconnect();
+			window.removeEventListener("resize", sendLighting);
 			image.onload = null;
 			image.onerror = null;
 			clearCinematicLighting();

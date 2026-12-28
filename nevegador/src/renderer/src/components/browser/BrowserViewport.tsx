@@ -9,7 +9,10 @@ import type {
   BrowserTab,
   BrowserUpdateState
 } from '../../../../preload/types'
-import type { BrowserAppearanceSettings } from './appearance-settings'
+import type {
+  BrowserAppearanceSettings,
+  CinematicLightingRenderer
+} from './appearance-settings'
 import AppearanceSettingsPanel from './AppearanceSettingsPanel'
 import AboutPanel from './AboutPanel'
 import BrowserImportPanel from './BrowserImportPanel'
@@ -38,6 +41,7 @@ interface BrowserViewportProps {
   autoplayMode: AutoplayMode
   autoplayNotice: string
   appearanceSettings: BrowserAppearanceSettings
+  cinematicLightingRenderer: CinematicLightingRenderer
   searchEngineName: string
   homeUrl: string
   storeInstallRequest: number
@@ -46,6 +50,7 @@ interface BrowserViewportProps {
   onAdBlockSettingsChange: (settings: AdBlockSettings) => void
   onAutoplayModeChange: (mode: AutoplayMode) => void
   onAppearanceSettingsChange: (settings: BrowserAppearanceSettings) => void
+  onCinematicLightingRendererChange: (renderer: CinematicLightingRenderer) => void
   onImportComplete: (result: BrowserImportResult) => Promise<void>
   onCheckForUpdates: () => void
   onInstallUpdate: () => void
@@ -146,8 +151,10 @@ function BrowserViewport({
   autoplayMode,
   autoplayNotice,
   appearanceSettings,
+  cinematicLightingRenderer,
   onAutoplayModeChange,
   onAppearanceSettingsChange,
+  onCinematicLightingRendererChange,
   searchEngineName,
   homeUrl,
   storeInstallRequest,
@@ -332,6 +339,8 @@ function BrowserViewport({
               </section>
               <BrowserImportPanel onImported={onImportComplete} />
               <AppearanceSettingsPanel
+                cinematicLightingRenderer={cinematicLightingRenderer}
+                onCinematicLightingRendererChange={onCinematicLightingRendererChange}
                 onChange={onAppearanceSettingsChange}
                 settings={appearanceSettings}
               />

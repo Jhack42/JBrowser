@@ -725,6 +725,7 @@ export interface BrowserAPI extends SavedTabGroupsBarSettingsAPI {
     groupId: string | null,
     beforeTabId?: string
   ) => Promise<BrowserOrganization>
+  reorderTabGroup: (groupId: string, beforeTabId?: string) => Promise<BrowserOrganization>
   reorderTabGroups: (groupIds: string[]) => Promise<BrowserOrganization>
   closeTabGroup: (groupId: string) => Promise<BrowserOrganization>
   getSavedTabGroups: () => Promise<SavedTabGroup[]>
@@ -734,6 +735,9 @@ export interface BrowserAPI extends SavedTabGroupsBarSettingsAPI {
   openTabGroupMenu: (groupId: string, point: { x: number; y: number }) => Promise<void>
   resizeTabGroupMenu: (height: number) => Promise<void>
   closeTabGroupMenu: () => Promise<void>
+  openWorkspaceMenu: (anchor: BrowserBounds) => Promise<void>
+  closeWorkspaceMenu: () => Promise<void>
+  resizeWorkspaceMenu: (height: number) => Promise<void>
   openTabContextMenu: (tabId: string, point: { x: number; y: number }) => Promise<void>
   closeTabContextMenu: () => Promise<void>
   setAutoplayMode: (mode: AutoplayMode) => Promise<AutoplayModeResult>

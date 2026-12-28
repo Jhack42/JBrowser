@@ -2,7 +2,6 @@ import { ArrowLeft, ArrowRight, Download, Home, RotateCw, X } from 'lucide-react
 import type {
   BrowserTab,
   BrowserWorkspace,
-  BrowserWorkspaceInput,
   HistoryAction
 } from '../../../../preload/types'
 import AddressBar from './AddressBar'
@@ -25,13 +24,7 @@ interface NavigationBarProps {
   onMenuAction: (action: string) => void
   onMenuOpenChange: (open: boolean) => void
   onError: (message: string) => void
-  workspaces: BrowserWorkspace[]
   activeWorkspace: BrowserWorkspace | null
-  workspaceBusy: boolean
-  onSelectWorkspace: (workspace: BrowserWorkspace) => void
-  onCreateWorkspace: (workspace: BrowserWorkspaceInput) => Promise<void>
-  onUpdateWorkspace: (id: string, workspace: BrowserWorkspaceInput) => Promise<void>
-  onDeleteWorkspace: (workspace: BrowserWorkspace) => Promise<void>
 }
 
 function NavigationBar({
@@ -48,13 +41,7 @@ function NavigationBar({
   onMenuAction,
   onMenuOpenChange,
   onError,
-  workspaces,
-  activeWorkspace,
-  workspaceBusy,
-  onSelectWorkspace,
-  onCreateWorkspace,
-  onUpdateWorkspace,
-  onDeleteWorkspace
+  activeWorkspace
 }: NavigationBarProps): React.JSX.Element {
   return (
     <div className="flex h-[var(--navigation-bar-height)] min-w-0 items-center gap-[var(--chrome-spacing)] bg-[#17181a] px-3">
@@ -98,16 +85,7 @@ function NavigationBar({
         onError={onError}
       />
       <div className="flex flex-none items-center gap-0.5">
-        <WorkspaceSwitcher
-          activeWorkspace={activeWorkspace}
-          busy={workspaceBusy}
-          onCreate={onCreateWorkspace}
-          onDelete={onDeleteWorkspace}
-          onError={onError}
-          onSelect={onSelectWorkspace}
-          onUpdate={onUpdateWorkspace}
-          workspaces={workspaces}
-        />
+        <WorkspaceSwitcher activeWorkspace={activeWorkspace} onError={onError} />
         {tab?.url && isChromeWebStoreDetail(tab.url) && (
           <button
             aria-label="Instalar extensión desde Chrome Web Store"

@@ -93,12 +93,17 @@ const browser: BrowserAPI = {
     ipcRenderer.invoke('browser:move-tab-group-to-window', groupId),
   moveTabToGroup: (tabId, groupId, beforeTabId) =>
     ipcRenderer.invoke('browser:move-tab-to-group', tabId, groupId, beforeTabId),
+  reorderTabGroup: (groupId, beforeTabId) =>
+    ipcRenderer.invoke('browser:reorder-tab-group', groupId, beforeTabId),
   reorderTabGroups: (groupIds) => ipcRenderer.invoke('browser:reorder-tab-groups', groupIds),
   closeTabGroup: (groupId) => ipcRenderer.invoke('browser:close-tab-group', groupId),
   openTabGroupMenu: (groupId, point) =>
     ipcRenderer.invoke('browser:open-tab-group-menu', groupId, point),
   resizeTabGroupMenu: (height) => ipcRenderer.invoke('browser:resize-tab-group-menu', height),
   closeTabGroupMenu: () => ipcRenderer.invoke('browser:close-tab-group-menu'),
+  openWorkspaceMenu: (anchor) => ipcRenderer.invoke('browser:open-workspace-menu', anchor),
+  closeWorkspaceMenu: () => ipcRenderer.invoke('browser:close-workspace-menu'),
+  resizeWorkspaceMenu: (height) => ipcRenderer.invoke('browser:resize-workspace-menu', height),
   openTabContextMenu: (tabId, point) =>
     ipcRenderer.invoke('browser:open-tab-context-menu', tabId, point),
   closeTabContextMenu: () => ipcRenderer.invoke('browser:close-tab-context-menu'),

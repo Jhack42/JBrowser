@@ -1,0 +1,15 @@
+se puso     esto  
+      const isPlaceholderSlot = slot.hasAttribute('data-watch-player-placeholder')
+      if (
+        isPlaceholderSlot
+        && video.parentElement === slot
+        && video.dataset.persistentTransitionPending !== 'true'
+      ) {
+        return
+      }
+ en youtube/src/components/reproductor/serie/PersistentSeriePlayerProvider.tsx 
+
+ y 
+
+
+se borro     setPlayerAspectRatio(null); de youtube/src/app/watch/page.tsx

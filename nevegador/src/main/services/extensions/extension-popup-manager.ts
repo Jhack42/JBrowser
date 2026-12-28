@@ -27,6 +27,8 @@ export class ExtensionPopupManager {
   private readonly extensionMenuWindows = new Map<number, BrowserWindow>()
   private readonly siteInfoWindows = new Map<number, BrowserWindow>()
   private readonly tabGroupMenuWindows = new Map<number, BrowserWindow>()
+  private readonly workspaceMenuWindows = new Map<number, BrowserWindow>()
+  private readonly workspaceMenuAnchors = new Map<number, BrowserBounds>()
   private readonly tabContextMenuWindows = new Map<number, BrowserWindow>()
 
   constructor(private readonly browserSession: Session) {
@@ -402,6 +404,95 @@ export class ExtensionPopupManager {
     menuWindow.setBounds({ ...bounds, y, height })
   }
 
+  async openWorkspaceMenu(parent: BrowserWindow, anchor: BrowserBounds): Promise<void> {
+    this.validateAnchor(anchor, parent)
+    const ownerId = parent.webContents.id
+    this.closeExtensionMenu(parent)
+    this.closeTabGroupMenu(parent)
+    this.closeTabContextMenu(parent)
+    this.closeWorkspaceMenu(parent)
+
+    const bounds = this.getWorkspaceMenuBounds(parent, anchor)
+    this.workspaceMenuAnchors.set(ownerId, anchor)
+    const menuWindow = new BrowserWindow({
+      parent,
+      show: false,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      skipTaskbar: true,
+      autoHideMenuBar: true,
+      backgroundColor: '#00000000',
+      width: bounds.width,
+      height: bounds.height,
+      x: bounds.x,
+      y: bounds.y,
+      webPreferences: {
+        preload: join(__dirname, '../preload/index.js'),
+        session: this.browserSession,
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: false,
+        webSecurity: true
+      }
+    })
+    this.workspaceMenuWindows.set(ownerId, menuWindow)
+    const closeOnParentGeometryChange = (): void => {
+      if (!menuWindow.isDestroyed()) menuWindow.close()
+    }
+    parent.on('move', closeOnParentGeometryChange)
+    parent.on('resize', closeOnParentGeometryChange)
+    menuWindow.on('blur', closeOnParentGeometryChange)
+    menuWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    menuWindow.once('closed', () => {
+      parent.removeListener('move', closeOnParentGeometryChange)
+      parent.removeListener('resize', closeOnParentGeometryChange)
+      if (this.workspaceMenuWindows.get(ownerId) === menuWindow) {
+        this.workspaceMenuWindows.delete(ownerId)
+        this.workspaceMenuAnchors.delete(ownerId)
+      }
+    })
+
+    try {
+      const devUrl = process.env['ELECTRON_RENDERER_URL']
+      if (devUrl) {
+        const url = new URL(devUrl)
+        url.searchParams.set('workspace-menu', '1')
+        await menuWindow.loadURL(url.toString())
+      } else {
+        await menuWindow.loadFile(join(__dirname, '../renderer/index.html'), {
+          query: { 'workspace-menu': '1' }
+        })
+      }
+      if (!menuWindow.isDestroyed()) {
+        menuWindow.show()
+        menuWindow.focus()
+      }
+    } catch (error) {
+      if (!menuWindow.isDestroyed()) menuWindow.close()
+      throw new Error(
+        `No se pudo abrir el menú de espacios: ${error instanceof Error ? error.message : 'falló la carga'}`,
+        { cause: error }
+      )
+    }
+  }
+
+  closeWorkspaceMenu(parent: BrowserWindow): void {
+    const menuWindow = this.workspaceMenuWindows.get(parent.webContents.id)
+    if (menuWindow && !menuWindow.isDestroyed()) menuWindow.close()
+  }
+
+  resizeWorkspaceMenu(parent: BrowserWindow, requestedHeight: number): void {
+    const ownerId = parent.webContents.id
+    const menuWindow = this.workspaceMenuWindows.get(ownerId)
+    if (!menuWindow || menuWindow.isDestroyed()) return
+    const anchor = this.workspaceMenuAnchors.get(ownerId)
+    if (!anchor) return
+    menuWindow.setBounds(this.getWorkspaceMenuBounds(parent, anchor, requestedHeight))
+  }
+
   async openTabContextMenu(
     parent: BrowserWindow,
     tabId: string,
@@ -666,6 +757,36 @@ export class ExtensionPopupManager {
       y: Math.round(
         Math.min(Math.max(workArea.y, requestedPoint.y), workArea.y + workArea.height - height)
       ),
+      width,
+      height
+    }
+  }
+
+  private getWorkspaceMenuBounds(
+    parent: BrowserWindow,
+    anchor: BrowserBounds,
+    requestedHeight = 220
+  ): { x: number; y: number; width: number; height: number } {
+    const parentBounds = parent.getContentBounds()
+    const width = Math.max(1, Math.min(300, parentBounds.width))
+    const desiredHeight = Math.max(1, Math.min(480, parentBounds.height, Math.ceil(requestedHeight)))
+    const anchorTop = parentBounds.y + anchor.y
+    const belowY = anchorTop + anchor.height + 5
+    const belowSpace = Math.max(0, parentBounds.y + parentBounds.height - belowY)
+    const aboveSpace = Math.max(0, anchorTop - parentBounds.y - 5)
+    const openAbove = belowSpace < desiredHeight && aboveSpace > belowSpace
+    const height = Math.max(
+      1,
+      Math.min(desiredHeight, openAbove ? aboveSpace : belowSpace)
+    )
+    const x = Math.min(
+      Math.max(parentBounds.x, parentBounds.x + anchor.x),
+      parentBounds.x + parentBounds.width - width
+    )
+    const y = openAbove ? anchorTop - height - 5 : belowY
+    return {
+      x: Math.round(x),
+      y: Math.round(y),
       width,
       height
     }

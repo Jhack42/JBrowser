@@ -15,11 +15,11 @@ interface TabBarProps {
   onNewTab: () => Promise<string | undefined>
   onCreateGroup: (tabId: string, title: string, color: TabGroupColor) => Promise<string | undefined>
   onDropTab: (tabId: string, beforeTabId: string | undefined, groupId: string | null) => void
+  onMoveGroup: (groupId: string, beforeTabId: string | undefined) => void
   onUpdateGroup: (
     groupId: string,
     updates: { title?: string; color?: TabGroupColor; collapsed?: boolean }
   ) => void
-  onReorderGroups: (groupIds: string[]) => void
   maximized: boolean
   onMinimize: () => void
   onToggleMaximize: () => void
@@ -28,6 +28,9 @@ interface TabBarProps {
 }
 
 type ContextState = { kind: 'new-tab'; x: number; y: number }
+type TabBarItem =
+  | { key: string; kind: 'group'; group: TabGroup; firstTabId: string }
+  | { key: string; kind: 'tab'; tab: BrowserTab }
 
 function TabBar({
   tabs,
@@ -38,8 +41,8 @@ function TabBar({
   onNewTab,
   onCreateGroup,
   onDropTab,
+  onMoveGroup,
   onUpdateGroup,
-  onReorderGroups,
   maximized,
   onMinimize,
   onToggleMaximize,
@@ -54,8 +57,35 @@ function TabBar({
   const previousTabPositions = useRef(new Map<string, number>())
   const lastHoverMove = useRef('')
   const activeDragTabId = useRef<string | undefined>(undefined)
-  const groupedTabIds = new Set(groups.flatMap((group) => group.tabIds))
-  const standaloneTabs = tabs.filter((tab) => !groupedTabIds.has(tab.id))
+  const groupsById = new Map(groups.map((group) => [group.id, group]))
+  const addedGroups = new Set<string>()
+  const barItems: TabBarItem[] = []
+  for (const tab of tabs) {
+    const group = tab.groupId ? groupsById.get(tab.groupId) : undefined
+    if (group) {
+      if (!addedGroups.has(group.id)) {
+        addedGroups.add(group.id)
+        barItems.push({
+          key: `group:${group.id}`,
+          kind: 'group',
+          group,
+          firstTabId: tab.id
+        })
+      }
+    } else {
+      barItems.push({ key: `tab:${tab.id}`, kind: 'tab', tab })
+    }
+  }
+  for (const group of groups) {
+    if (!addedGroups.has(group.id) && group.tabIds.length === 0) {
+      barItems.push({
+        key: `group:${group.id}`,
+        kind: 'group',
+        group,
+        firstTabId: ''
+      })
+    }
+  }
 
   useLayoutEffect(() => {
     const scrollArea = scrollAreaRef.current
@@ -178,6 +208,28 @@ function TabBar({
     event.dataTransfer.setData('application/x-browser-group-id', group.id)
   }
 
+  const draggedGroupId = (event: DragEvent<HTMLElement>): string | undefined =>
+    event.dataTransfer.getData('application/x-browser-group-id') || undefined
+
+  const getBeforeTabIdForGroupDrop = (
+    sourceGroupId: string,
+    targetItemKey: string,
+    clientX: number,
+    targetBounds: DOMRect
+  ): string | undefined => {
+    const items = barItems.filter(
+      (item) => item.kind !== 'group' || item.group.id !== sourceGroupId
+    )
+    const targetIndex = items.findIndex((item) => item.key === targetItemKey)
+    if (targetIndex < 0) return undefined
+    const insertIndex =
+      targetIndex + (clientX >= targetBounds.left + targetBounds.width / 2 ? 1 : 0)
+    const nextItem = items[insertIndex]
+    return nextItem?.kind === 'group'
+      ? nextItem.firstTabId || undefined
+      : nextItem?.tab.id
+  }
+
   const draggedTabId = (event: DragEvent<HTMLElement>): string | undefined =>
     activeDragTabId.current ||
     event.dataTransfer.getData('application/x-browser-tab-id') ||
@@ -221,6 +273,20 @@ function TabBar({
   const handleTabDrop = (event: DragEvent<HTMLDivElement>, target: BrowserTab): void => {
     event.preventDefault()
     event.stopPropagation()
+    const sourceGroupId = draggedGroupId(event)
+    if (sourceGroupId) {
+      if (target.groupId === sourceGroupId) return
+      onMoveGroup(
+        sourceGroupId,
+        getBeforeTabIdForGroupDrop(
+          sourceGroupId,
+          target.groupId ? `group:${target.groupId}` : `tab:${target.id}`,
+          event.clientX,
+          event.currentTarget.getBoundingClientRect()
+        )
+      )
+      return
+    }
     const sourceId = draggedTabId(event)
     if (!sourceId || sourceId === target.id) return
     onDropTab(sourceId, getBeforeTabId(target, event.clientX, sourceId), target.groupId ?? null)
@@ -230,6 +296,11 @@ function TabBar({
     event.preventDefault()
     event.stopPropagation()
     setAppendDrop(false)
+    const sourceGroupId = draggedGroupId(event)
+    if (sourceGroupId) {
+      onMoveGroup(sourceGroupId, undefined)
+      return
+    }
     const sourceId = draggedTabId(event)
     if (sourceId) onDropTab(sourceId, undefined, null)
   }
@@ -237,16 +308,21 @@ function TabBar({
   const handleGroupDrop = (event: DragEvent<HTMLButtonElement>, target: TabGroup): void => {
     event.preventDefault()
     event.stopPropagation()
-    const sourceGroupId = event.dataTransfer.getData('application/x-browser-group-id')
+    const sourceGroupId = draggedGroupId(event)
     if (sourceGroupId) {
       if (sourceGroupId === target.id) return
-      const reordered = [...groups]
-      const sourceIndex = reordered.findIndex((group) => group.id === sourceGroupId)
-      if (sourceIndex < 0 || !reordered.some((group) => group.id === target.id)) return
-      const [source] = reordered.splice(sourceIndex, 1)
-      const targetIndex = reordered.findIndex((group) => group.id === target.id)
-      reordered.splice(targetIndex, 0, source)
-      onReorderGroups(reordered.map((group) => group.id))
+      const targetBounds =
+        event.currentTarget.closest<HTMLElement>('.tab-group')?.getBoundingClientRect() ??
+        event.currentTarget.getBoundingClientRect()
+      onMoveGroup(
+        sourceGroupId,
+        getBeforeTabIdForGroupDrop(
+          sourceGroupId,
+          `group:${target.id}`,
+          event.clientX,
+          targetBounds
+        )
+      )
       return
     }
     const sourceTabId = draggedTabId(event)
@@ -306,39 +382,40 @@ function TabBar({
           ref={tabListRef}
           role="tablist"
         >
-          {groups.map((group) => (
-            <TabGroupComponent
-              activeTabId={activeTabId}
-              group={group}
-              key={group.id}
-              onClose={onClose}
-              onGroupContextMenu={(event, target) => showContextMenu('group', event, target)}
-              onGroupDragStart={startGroupDrag}
-              onGroupDrop={handleGroupDrop}
-              onSelect={onSelect}
-              onTabContextMenu={(event, tab) => showContextMenu('tab', event, tab)}
-              onTabDragStart={startTabDrag}
-              onTabDragEnd={endTabDrag}
-              onTabDrop={handleTabDrop}
-              onToggle={(target) => onUpdateGroup(target.id, { collapsed: !target.collapsed })}
-              onToggleAudioMute={toggleTabAudioMute}
-              tabs={tabs.filter((tab) => tab.groupId === group.id)}
-            />
-          ))}
-          {standaloneTabs.map((tab) => (
-            <TabItem
-              active={tab.id === activeTabId}
-              key={tab.id}
-              onClose={() => onClose(tab.id)}
-              onContextMenu={(event) => showContextMenu('tab', event, tab)}
-              onDragStart={(event) => startTabDrag(event, tab)}
-              onDragEnd={(event) => endTabDrag(event, tab)}
-              onDrop={(event) => handleTabDrop(event, tab)}
-              onSelect={() => onSelect(tab.id)}
-              onToggleAudioMute={() => toggleTabAudioMute(tab)}
-              tab={tab}
-            />
-          ))}
+          {barItems.map((item) =>
+            item.kind === 'group' ? (
+              <TabGroupComponent
+                activeTabId={activeTabId}
+                group={item.group}
+                key={item.key}
+                onClose={onClose}
+                onGroupContextMenu={(event, target) => showContextMenu('group', event, target)}
+                onGroupDragStart={startGroupDrag}
+                onGroupDrop={handleGroupDrop}
+                onSelect={onSelect}
+                onTabContextMenu={(event, tab) => showContextMenu('tab', event, tab)}
+                onTabDragStart={startTabDrag}
+                onTabDragEnd={endTabDrag}
+                onTabDrop={handleTabDrop}
+                onToggle={(target) => onUpdateGroup(target.id, { collapsed: !target.collapsed })}
+                onToggleAudioMute={toggleTabAudioMute}
+                tabs={tabs.filter((tab) => tab.groupId === item.group.id)}
+              />
+            ) : (
+              <TabItem
+                active={item.tab.id === activeTabId}
+                key={item.key}
+                onClose={() => onClose(item.tab.id)}
+                onContextMenu={(event) => showContextMenu('tab', event, item.tab)}
+                onDragStart={(event) => startTabDrag(event, item.tab)}
+                onDragEnd={(event) => endTabDrag(event, item.tab)}
+                onDrop={(event) => handleTabDrop(event, item.tab)}
+                onSelect={() => onSelect(item.tab.id)}
+                onToggleAudioMute={() => toggleTabAudioMute(item.tab)}
+                tab={item.tab}
+              />
+            )
+          )}
         </div>
         <button
           aria-label="Nueva pestaña"

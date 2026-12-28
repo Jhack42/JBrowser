@@ -559,6 +559,21 @@ function isAdBlockSettings(value: unknown): value is AdBlockSettings {
   )
 }
 
+function isBrowserBounds(value: unknown): value is BrowserBounds {
+  if (typeof value !== 'object' || value === null) return false
+  const bounds = value as Partial<BrowserBounds>
+  return (
+    typeof bounds.x === 'number' &&
+    Number.isFinite(bounds.x) &&
+    typeof bounds.y === 'number' &&
+    Number.isFinite(bounds.y) &&
+    typeof bounds.width === 'number' &&
+    Number.isFinite(bounds.width) &&
+    typeof bounds.height === 'number' &&
+    Number.isFinite(bounds.height)
+  )
+}
+
 function persistSession(session: WindowSession): void {
   if (session.tabs.size === 0 && session.savedGroups.length === 0) {
     persistedWindows.delete(session.restoreId)
@@ -1759,6 +1774,54 @@ function moveTabRecord(
 
   const tab = session.tabs.get(tabId)
   if (tab) sendTabState(session, tab)
+  sendGroupsUpdated(session)
+  persistSession(session)
+  void synchronizeTabGroups(session)
+  return getOrganization(session)
+}
+
+function reorderTabGroupRecord(
+  session: WindowSession,
+  groupId: string,
+  beforeTabId?: string
+): BrowserOrganization {
+  if (!session.groups.some((group) => group.id === groupId)) {
+    throw new Error('El grupo de pestañas ya no existe.')
+  }
+  const currentOrder = [...session.tabs.values()]
+  const movingTabs = currentOrder.filter((tab) => tab.state.groupId === groupId)
+  if (movingTabs.length === 0) {
+    throw new Error('El grupo no contiene pestañas para mover.')
+  }
+  const remainingTabs = currentOrder.filter((tab) => tab.state.groupId !== groupId)
+  const insertionIndex =
+    beforeTabId === undefined
+      ? remainingTabs.length
+      : remainingTabs.findIndex((tab) => tab.state.id === beforeTabId)
+  if (insertionIndex < 0) {
+    throw new Error('La pestaña de destino ya no existe.')
+  }
+  const reorderedTabs = [
+    ...remainingTabs.slice(0, insertionIndex),
+    ...movingTabs,
+    ...remainingTabs.slice(insertionIndex)
+  ]
+  if (reorderedTabs.every((tab, index) => tab === currentOrder[index])) {
+    return getOrganization(session)
+  }
+
+  session.tabs = new Map(reorderedTabs.map((tab) => [tab.state.id, tab]))
+  const groupPositions = new Map<string, number>()
+  reorderedTabs.forEach((tab, index) => {
+    if (tab.state.groupId && !groupPositions.has(tab.state.groupId)) {
+      groupPositions.set(tab.state.groupId, index)
+    }
+  })
+  session.groups = [...session.groups].sort(
+    (left, right) =>
+      (groupPositions.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
+      (groupPositions.get(right.id) ?? Number.MAX_SAFE_INTEGER)
+  )
   sendGroupsUpdated(session)
   persistSession(session)
   void synchronizeTabGroups(session)
@@ -3397,7 +3460,7 @@ ipcMain.handle(
         recordHistoryActivity(owner, 'tab_opened', tab, { url: tab.state.url, title: tab.state.title })
       }
     }
-    if (owner.tabs.size === 0) addTab(owner)
+    if (owner.tabs.size === 0) addTab(owner, false)
     const activeTab = owner.tabs.get(owner.activeTabId) ?? [...owner.tabs.values()][0]
     if (activeTab) {
       owner.activeTabId = activeTab.state.id
@@ -4432,6 +4495,23 @@ ipcMain.handle(
     moveTabRecord(getSession(event.sender.id), tabId, groupId, beforeTabId)
 )
 
+ipcMain.handle(
+  'browser:reorder-tab-group',
+  (event, groupId: unknown, beforeTabId: unknown): BrowserOrganization => {
+    if (typeof groupId !== 'string' || !groupId) {
+      throw new Error('El grupo de pestañas no es válido.')
+    }
+    if (beforeTabId !== undefined && typeof beforeTabId !== 'string') {
+      throw new Error('La pestaña de destino no es válida.')
+    }
+    return reorderTabGroupRecord(
+      getSession(event.sender.id),
+      groupId,
+      beforeTabId
+    )
+  }
+)
+
 ipcMain.handle('browser:reorder-tab-groups', (event, groupIds: string[]) => {
   const session = getSession(event.sender.id)
   if (
@@ -4564,6 +4644,27 @@ ipcMain.handle('browser:resize-tab-group-menu', (event, height: unknown) => {
     throw new Error('El tamaño solicitado para el menú del grupo no es válido.')
   }
   getExtensionPopupManager().resizeTabGroupMenu(owner.window, height)
+})
+
+ipcMain.handle('browser:open-workspace-menu', async (event, anchor: unknown): Promise<void> => {
+  const owner = getSession(event.sender.id)
+  if (!isBrowserBounds(anchor)) {
+    throw new Error('La posición del menú de espacios no es válida.')
+  }
+  await getExtensionPopupManager().openWorkspaceMenu(owner.window, anchor)
+})
+
+ipcMain.handle('browser:close-workspace-menu', (event) => {
+  const owner = getSession(event.sender.id)
+  getExtensionPopupManager().closeWorkspaceMenu(owner.window)
+})
+
+ipcMain.handle('browser:resize-workspace-menu', (event, height: unknown) => {
+  const owner = getSession(event.sender.id)
+  if (typeof height !== 'number' || !Number.isFinite(height) || height < 0 || height > 10000) {
+    throw new Error('El tamaño solicitado para el menú de espacios no es válido.')
+  }
+  getExtensionPopupManager().resizeWorkspaceMenu(owner.window, height)
 })
 
 ipcMain.handle('browser:copy-text', (event, text: unknown) => {

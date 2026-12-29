@@ -9,6 +9,10 @@ import android.net.Uri
 import android.os.Environment
 import com.example.myapplication.auth.AuthRepository
 import com.example.myapplication.browser.model.BrowserBookmark
+import com.example.myapplication.browser.model.BrowserOrganization
+import com.example.myapplication.browser.model.BrowserTab
+import com.example.myapplication.browser.model.BrowserTabGroup
+import com.example.myapplication.browser.model.BrowserWorkspace
 import com.example.myapplication.browser.model.DownloadEntry
 import com.example.myapplication.browser.model.HistoryEntry
 import com.example.myapplication.browser.model.HistoryPage
@@ -63,6 +67,14 @@ class BrowserRepository(context: Context) {
     }
 
     fun recentHistory(limit: Int = 10): List<HistoryEntry> = history(requestedLimit = limit).entries
+
+    fun quickSearchSuggestions(query: String, limit: Int = 8): List<HistoryEntry> {
+        val normalizedQuery = query.trim()
+        if (normalizedQuery.isBlank()) return emptyList()
+        return history(normalizedQuery, requestedLimit = 100).entries
+            .distinctBy(HistoryEntry::url)
+            .take(limit.coerceIn(1, 20))
+    }
 
     fun addHistory(entry: HistoryEntry): Long {
         require(isWebUrl(entry.url)) { "Solo se guardan visitas a páginas HTTP o HTTPS." }
@@ -219,10 +231,139 @@ class BrowserRepository(context: Context) {
     fun javaScriptEnabled(): Boolean = preferences.getBoolean("javascript", true)
     fun setJavaScriptEnabled(value: Boolean) { preferences.edit().putBoolean("javascript", value).apply() }
 
+    fun organization(): BrowserOrganization {
+        val stored = preferences.getString("browser_organization", null)
+        val parsed = stored?.let { value ->
+            runCatching {
+                val root = JSONObject(value)
+                val workspaces = root.optJSONArray("workspaces")?.let { array ->
+                    (0 until array.length()).mapNotNull { parseWorkspace(array.optJSONObject(it)) }
+                }.orEmpty()
+                val activeWorkspaceId = root.optLong("activeWorkspaceId", 1L)
+                BrowserOrganization(workspaces, activeWorkspaceId)
+            }.getOrNull()
+        }
+        val workspaces = parsed?.workspaces?.takeIf(List<BrowserWorkspace>::isNotEmpty)
+            ?: listOf(defaultWorkspace())
+        val activeWorkspaceId = workspaces.firstOrNull { it.id == parsed?.activeWorkspaceId }?.id
+            ?: workspaces.first().id
+        return BrowserOrganization(workspaces, activeWorkspaceId)
+    }
+
+    fun saveOrganization(organization: BrowserOrganization) {
+        val root = JSONObject()
+            .put("activeWorkspaceId", organization.activeWorkspaceId)
+            .put("workspaces", JSONArray().apply {
+                organization.workspaces.forEach { workspace ->
+                    put(JSONObject()
+                        .put("id", workspace.id)
+                        .put("name", workspace.name)
+                        .put("color", workspace.color)
+                        .put("isDefault", workspace.isDefault)
+                        .put("activeTabId", workspace.activeTabId)
+                        .put("tabs", JSONArray().apply {
+                            workspace.tabs.forEach { tab -> put(tabJson(tab)) }
+                        })
+                        .put("groups", JSONArray().apply {
+                            workspace.groups.forEach { group ->
+                                put(JSONObject()
+                                    .put("id", group.id)
+                                    .put("title", group.title)
+                                    .put("color", group.color)
+                                    .put("collapsed", group.collapsed))
+                            }
+                        }))
+                }
+            })
+        preferences.edit().putString("browser_organization", root.toString()).apply()
+    }
+
     private fun readArray(key: String): List<JSONObject> = runCatching {
         val array = JSONArray(preferences.getString(key, "[]"))
         (0 until array.length()).mapNotNull { array.optJSONObject(it) }
     }.getOrDefault(emptyList())
+
+    private fun defaultWorkspace(): BrowserWorkspace {
+        val tab = BrowserTab(id = 1L)
+        return BrowserWorkspace(
+            id = 1L,
+            name = "Personal",
+            color = "#818CF8",
+            isDefault = true,
+            tabs = listOf(tab),
+            groups = emptyList(),
+            activeTabId = tab.id,
+        )
+    }
+
+    private fun parseWorkspace(value: JSONObject?): BrowserWorkspace? {
+        value ?: return null
+        val id = value.optLong("id")
+        if (id <= 0L) return null
+        val tabs = value.optJSONArray("tabs")?.let { array ->
+            (0 until array.length()).mapNotNull { parseTab(array.optJSONObject(it)) }
+        }.orEmpty()
+        val groups = value.optJSONArray("groups")?.let { array ->
+            (0 until array.length()).mapNotNull { parseGroup(array.optJSONObject(it)) }
+        }.orEmpty()
+        val activeTabId = value.optLong("activeTabId")
+        val validActiveTabId = tabs.firstOrNull { it.id == activeTabId }?.id
+            ?: tabs.firstOrNull()?.id
+            ?: 1L
+        val normalizedTabs = tabs.ifEmpty { listOf(BrowserTab(id = validActiveTabId)) }
+        return BrowserWorkspace(
+            id = id,
+            name = value.optString("name").trim().ifBlank { "Espacio" },
+            color = value.optString("color").ifBlank { "#818CF8" },
+            isDefault = value.optBoolean("isDefault"),
+            tabs = normalizedTabs,
+            groups = groups,
+            activeTabId = normalizedTabs.firstOrNull { it.id == validActiveTabId }?.id
+                ?: normalizedTabs.first().id,
+        )
+    }
+
+    private fun parseTab(value: JSONObject?): BrowserTab? {
+        value ?: return null
+        val id = value.optLong("id")
+        if (id <= 0L) return null
+        return BrowserTab(
+            id = id,
+            url = value.optString("url"),
+            title = value.optString("title").ifBlank { "Nueva pestaña" },
+            progress = value.optInt("progress").coerceIn(0, 100),
+            canGoBack = value.optBoolean("canGoBack"),
+            canGoForward = value.optBoolean("canGoForward"),
+            faviconUrl = value.optString("faviconUrl").takeIf(String::isNotBlank),
+            previewUrl = value.optString("previewUrl").takeIf(String::isNotBlank),
+            isIncognito = value.optBoolean("isIncognito"),
+            groupId = value.optLong("groupId").takeIf { it > 0L },
+        )
+    }
+
+    private fun parseGroup(value: JSONObject?): BrowserTabGroup? {
+        value ?: return null
+        val id = value.optLong("id")
+        if (id <= 0L) return null
+        return BrowserTabGroup(
+            id = id,
+            title = value.optString("title").trim().ifBlank { "Nuevo grupo" },
+            color = value.optString("color").ifBlank { "#818CF8" },
+            collapsed = value.optBoolean("collapsed"),
+        )
+    }
+
+    private fun tabJson(tab: BrowserTab): JSONObject = JSONObject()
+        .put("id", tab.id)
+        .put("url", tab.url)
+        .put("title", tab.title)
+        .put("progress", tab.progress)
+        .put("canGoBack", tab.canGoBack)
+        .put("canGoForward", tab.canGoForward)
+        .put("faviconUrl", tab.faviconUrl)
+        .put("previewUrl", tab.previewUrl)
+        .put("isIncognito", tab.isIncognito)
+        .put("groupId", tab.groupId ?: JSONObject.NULL)
 
     private fun migrateLegacyHistory() {
         val legacyValue = preferences.getString("history", null) ?: return

@@ -11,7 +11,6 @@ import android.webkit.PermissionRequest
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -45,6 +44,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -102,6 +103,7 @@ import androidx.core.content.ContextCompat
 import com.example.myapplication.browser.engine.BrowserEngine
 import com.example.myapplication.browser.model.BrowserTab
 import com.example.myapplication.browser.model.BrowserTabGroup
+import com.example.myapplication.browser.model.BrowserWorkspace
 import com.example.myapplication.browser.tabs.BrowserViewModel
 import com.example.myapplication.features.home.HomeScreen
 import com.example.myapplication.features.search.AddressBar
@@ -112,11 +114,16 @@ private data class LinkContextMenuData(
     val text: String?
 )
 
+private data class WorkspaceDialogState(val workspace: BrowserWorkspace? = null)
+
+private data class TabGroupDialogState(val group: BrowserTabGroup? = null)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit) {
     val state by viewModel.uiState.collectAsState()
     val recentHistory by viewModel.recentHistory.collectAsState()
+    val quickSuggestions by viewModel.quickSuggestions.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
     val isBookmarked by viewModel.isBookmarked.collectAsState()
     val webViews = remember { mutableStateMapOf<Long, WebView>() }
@@ -124,7 +131,9 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
     val scope = rememberCoroutineScope()
     var showTabs by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
-    var showCreateGroup by remember { mutableStateOf(false) }
+    var showWorkspaces by remember { mutableStateOf(false) }
+    var workspaceDialog by remember { mutableStateOf<WorkspaceDialogState?>(null) }
+    var groupDialog by remember { mutableStateOf<TabGroupDialogState?>(null) }
     var tabSearch by remember { mutableStateOf("") }
     var linkMenu by remember { mutableStateOf<LinkContextMenuData?>(null) }
     var previewLink by remember { mutableStateOf<String?>(null) }
@@ -148,20 +157,15 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
     var scrollAccumulator by remember(active.id, active.url) { mutableStateOf(0) }
     var topBarHeight by remember(density) { mutableStateOf(with(density) { 58.dp.roundToPx() }) }
     var bottomBarHeight by remember { mutableStateOf(0) }
-    val topBarHeightDp = with(androidx.compose.ui.platform.LocalDensity.current) { topBarHeight.toDp() }
-    val topBarAnimatedHeight by animateDpAsState(
-        targetValue = if (barsHidden) 0.dp else topBarHeightDp,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-        label = "top-browser-bar-height"
+    val topBarProgress by animateFloatAsState(
+        targetValue = if (barsHidden) 0f else 1f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "top-browser-bar-progress"
     )
-    val topBarTranslation by animateFloatAsState(
-        targetValue = if (barsHidden) -(topBarHeight.toFloat() + 1f) else 0f,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-        label = "top-browser-bar"
-    )
+    val topBarTranslation = -(topBarHeight.toFloat() * (1f - topBarProgress))
     val bottomBarTranslation by animateFloatAsState(
         targetValue = if (barsHidden) bottomBarHeight.toFloat() + 1f else 0f,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
         label = "bottom-browser-bar"
     )
     val onWebScroll = { tabId: Long, scrollY: Int, oldScrollY: Int ->
@@ -202,8 +206,12 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .height(topBarAnimatedHeight)
-                        .onSizeChanged { if (it.height > 0) topBarHeight = it.height }
+                        .height(with(density) { (topBarHeight * topBarProgress).toInt().toDp() })
+                        .onSizeChanged {
+                            if (it.height > 0 && topBarProgress >= .99f) {
+                                topBarHeight = it.height
+                            }
+                        }
                         .graphicsLayer { translationY = topBarTranslation }
                 ) {
                     AddressBar(active, isBookmarked, onSubmit = viewModel::navigate)
@@ -216,7 +224,9 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
                         HomeScreen(
                             bookmarks = bookmarks,
                             history = recentHistory,
+                            quickSuggestions = quickSuggestions,
                             onOpenUrl = viewModel::navigate,
+                            onSearchQueryChange = viewModel::searchQuickSuggestions,
                             onOpenBookmarks = { openDestination("bookmarks") },
                             onOpenHistory = { openDestination("history") },
                             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -295,16 +305,45 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
             onSelectTab = { viewModel.selectTab(it); showTabs = false },
             onCloseTab = viewModel::closeTab,
             onNewTab = { viewModel.newTab(); showTabs = false },
-            onCreateGroup = { showCreateGroup = true }
+            onCreateGroup = { groupDialog = TabGroupDialogState() },
+            onEditGroup = { group -> groupDialog = TabGroupDialogState(group) },
+            onDeleteGroup = viewModel::deleteTabGroup,
         )
     }
-    if (showCreateGroup) {
-        CreateTabGroupDialog(
-            onDismiss = { showCreateGroup = false },
+    groupDialog?.let { dialog ->
+        TabGroupDialog(
+            initialName = dialog.group?.title.orEmpty(),
+            onDismiss = { groupDialog = null },
             onConfirm = { name ->
-                viewModel.createTabGroup(name)
-                showCreateGroup = false
+                if (dialog.group == null) viewModel.createTabGroup(name)
+                else viewModel.updateTabGroup(dialog.group.id, name)
+                groupDialog = null
             }
+        )
+    }
+    if (showWorkspaces) {
+        WorkspaceSheet(
+            workspaces = state.workspaces,
+            activeWorkspaceId = state.activeWorkspaceId,
+            onDismiss = { showWorkspaces = false },
+            onSelect = { workspace ->
+                viewModel.switchWorkspace(workspace.id)
+                showWorkspaces = false
+            },
+            onCreate = { workspaceDialog = WorkspaceDialogState() },
+            onEdit = { workspace -> workspaceDialog = WorkspaceDialogState(workspace) },
+            onDelete = viewModel::deleteWorkspace,
+        )
+    }
+    workspaceDialog?.let { dialog ->
+        WorkspaceDialog(
+            initial = dialog.workspace,
+            onDismiss = { workspaceDialog = null },
+            onConfirm = { name, color ->
+                if (dialog.workspace == null) viewModel.createWorkspace(name, color)
+                else viewModel.updateWorkspace(dialog.workspace.id, name, color)
+                workspaceDialog = null
+            },
         )
     }
     linkMenu?.let { link ->
@@ -420,6 +459,7 @@ fun BrowserScreen(viewModel: BrowserViewModel, openDestination: (String) -> Unit
                 SheetAction("Marcadores", Icons.Outlined.BookmarkBorder) { showMenu = false; openDestination("bookmarks") }
                 SheetAction("Historial", Icons.Outlined.Refresh) { showMenu = false; openDestination("history") }
                 SheetAction("Descargas", Icons.AutoMirrored.Outlined.ArrowForward) { showMenu = false; openDestination("downloads") }
+                SheetAction("Espacios", Icons.Outlined.Layers) { showMenu = false; showWorkspaces = true }
                 SheetAction("Configuración", Icons.Outlined.Settings) { showMenu = false; openDestination("settings") }
                 OutlinedButton(onClick = { viewModel.newTab(); showMenu = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(18.dp)) {
                     Icon(Icons.Outlined.Add, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Nueva pestaña")
@@ -560,7 +600,9 @@ private fun TabOverviewSheet(
     onSelectTab: (Long) -> Unit,
     onCloseTab: (Long) -> Unit,
     onNewTab: () -> Unit,
-    onCreateGroup: () -> Unit
+    onCreateGroup: () -> Unit,
+    onEditGroup: (BrowserTabGroup) -> Unit,
+    onDeleteGroup: (Long) -> Unit,
 ) {
     var expandedGroupId by remember { mutableStateOf<Long?>(null) }
     val expandedGroup = groups.firstOrNull { it.id == expandedGroupId }
@@ -663,7 +705,9 @@ private fun TabOverviewSheet(
                                         activeTabId = activeTabId,
                                         onOpenGroup = { expandedGroupId = group.id },
                                         onSelectTab = onSelectTab,
-                                        onCloseTab = onCloseTab
+                                        onCloseTab = onCloseTab,
+                                        onEdit = { onEditGroup(group) },
+                                        onDelete = { onDeleteGroup(group.id) },
                                     )
                                 }
                             }
@@ -702,7 +746,9 @@ private fun TabGroupCard(
     activeTabId: Long,
     onOpenGroup: () -> Unit,
     onSelectTab: (Long) -> Unit,
-    onCloseTab: (Long) -> Unit
+    onCloseTab: (Long) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Surface(
         onClick = onOpenGroup,
@@ -719,6 +765,12 @@ private fun TabGroupCard(
                 Spacer(Modifier.width(7.dp))
                 Text(group.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${tabs.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                IconButton(onClick = onEdit, modifier = Modifier.size(26.dp)) {
+                    Icon(Icons.Outlined.Edit, "Editar grupo", modifier = Modifier.size(15.dp))
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
+                    Icon(Icons.Outlined.Delete, "Eliminar grupo", modifier = Modifier.size(15.dp))
+                }
             }
             Row(
                 Modifier.weight(1f).fillMaxWidth(),
@@ -918,8 +970,12 @@ private fun TabOverviewCard(
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-private fun CreateTabGroupDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var name by remember { mutableStateOf("") }
+private fun TabGroupDialog(
+    initialName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Nuevo grupo") },
@@ -939,6 +995,132 @@ private fun CreateTabGroupDialog(onDismiss: () -> Unit, onConfirm: (String) -> U
         }
     )
 }
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun WorkspaceSheet(
+    workspaces: List<BrowserWorkspace>,
+    activeWorkspaceId: Long,
+    onDismiss: () -> Unit,
+    onSelect: (BrowserWorkspace) -> Unit,
+    onCreate: () -> Unit,
+    onEdit: (BrowserWorkspace) -> Unit,
+    onDelete: (Long) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Tus espacios", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                IconButton(onClick = onCreate) {
+                    Icon(Icons.Outlined.Add, "Crear espacio")
+                }
+            }
+            Text(
+                "Cada espacio conserva sus propias pestañas y grupos.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            workspaces.forEach { workspace ->
+                Surface(
+                    onClick = { onSelect(workspace) },
+                    color = if (workspace.id == activeWorkspaceId) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            color = workspaceColor(workspace.color),
+                            shape = CircleShape,
+                            modifier = Modifier.size(16.dp),
+                        ) {}
+                        Spacer(Modifier.width(12.dp))
+                        Text(workspace.name, modifier = Modifier.weight(1f))
+                        if (workspace.id == activeWorkspaceId) {
+                            Text("Activo", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(onClick = { onEdit(workspace) }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Outlined.Edit, "Editar espacio", modifier = Modifier.size(17.dp))
+                        }
+                        IconButton(
+                            onClick = { onDelete(workspace.id) },
+                            enabled = !workspace.isDefault,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(Icons.Outlined.Delete, "Eliminar espacio", modifier = Modifier.size(17.dp))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceDialog(
+    initial: BrowserWorkspace?,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit,
+) {
+    var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
+    var color by remember(initial) { mutableStateOf(initial?.color ?: WORKSPACE_COLORS.first()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Nuevo espacio" else "Editar espacio") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    label = { Text("Nombre del espacio") },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WORKSPACE_COLORS.forEach { candidate ->
+                        Surface(
+                            onClick = { color = candidate },
+                            color = workspaceColor(candidate),
+                            shape = CircleShape,
+                            border = if (candidate == color) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else null,
+                            modifier = Modifier.size(34.dp),
+                        ) {}
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name, color) },
+                enabled = name.trim().isNotBlank(),
+            ) { Text(if (initial == null) "Crear" else "Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+private fun workspaceColor(value: String): Color = runCatching {
+    Color(android.graphics.Color.parseColor(value))
+}.getOrDefault(Color(0xFF818CF8))
+
+private val WORKSPACE_COLORS = listOf(
+    "#818CF8",
+    "#60A5FA",
+    "#34D399",
+    "#FBBF24",
+    "#FB7185",
+    "#C084FC",
+)
 
 @Composable
 private fun TabSheetItem(tab: BrowserTab, selected: Boolean, onSelect: () -> Unit, onClose: () -> Unit) {

@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.ArrowOutward
@@ -30,6 +32,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +46,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.myapplication.browser.model.BrowserBookmark
@@ -62,7 +69,9 @@ private val shortcuts = listOf(
 fun HomeScreen(
     bookmarks: List<BrowserBookmark>,
     history: List<HistoryEntry>,
+    quickSuggestions: List<HistoryEntry>,
     onOpenUrl: (String) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier
@@ -87,9 +96,16 @@ fun HomeScreen(
                     Text("Hola.\n¿Qué exploramos?", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
                     Spacer(Modifier.height(8.dp))
                     Text("Una web más cerca de ti.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(18.dp))
+                    HomeSearch(
+                        suggestions = quickSuggestions,
+                        onQueryChange = onSearchQueryChange,
+                        onSubmit = onOpenUrl,
+                    )
                 }
             }
         }
+
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionHeader("Accesos rápidos", "Personaliza tu recorrido")
@@ -129,6 +145,49 @@ fun HomeScreen(
                 } else {
                     history.take(3).forEach { SavedSite(it.title.ifBlank { it.url }, it.url, { onOpenUrl(it.url) }, it.faviconUrl) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeSearch(
+    suggestions: List<HistoryEntry>,
+    onQueryChange: (String) -> Unit,
+    onSubmit: (String) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val submit = {
+        query.trim().takeIf(String::isNotBlank)?.let(onSubmit)
+        keyboard?.hide()
+        focusManager.clearFocus()
+    }
+    OutlinedTextField(
+        value = query,
+        onValueChange = {
+            query = it
+            onQueryChange(it)
+        },
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        singleLine = true,
+        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+        placeholder = { Text("Buscar o escribir una dirección") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { submit() })
+    )
+    if (query.trim().isNotBlank() && suggestions.isNotEmpty()) {
+        Spacer(Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            suggestions.forEach { suggestion ->
+                SavedSite(
+                    title = suggestion.title.ifBlank { suggestion.url },
+                    url = suggestion.url,
+                    onClick = { onSubmit(suggestion.url) },
+                    faviconUrl = suggestion.faviconUrl,
+                )
             }
         }
     }

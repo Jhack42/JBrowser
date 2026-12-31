@@ -7,11 +7,13 @@ import type {
   BrowserImportResult,
   BrowserProfile,
   BrowserSource,
-  BrowserSourceId
+  BrowserSourceId,
+  BrowserSettingsAPI
 } from '../../../../preload/types'
 
 interface BrowserImportPanelProps {
   onImported: (result: BrowserImportResult) => Promise<void>
+  api?: BrowserSettingsAPI
 }
 
 const categoryOptions: {
@@ -44,7 +46,8 @@ const categoryOptions: {
   }
 ]
 
-function BrowserImportPanel({ onImported }: BrowserImportPanelProps): React.JSX.Element {
+function BrowserImportPanel({ onImported, api }: BrowserImportPanelProps): React.JSX.Element {
+  const importApi = api ?? window.browser
   const [sources, setSources] = useState<BrowserSource[]>([])
   const [browserId, setBrowserId] = useState<BrowserSourceId | ''>('')
   const [profiles, setProfiles] = useState<BrowserProfile[]>([])
@@ -74,7 +77,7 @@ function BrowserImportPanel({ onImported }: BrowserImportPanelProps): React.JSX.
 
   useEffect(() => {
     let active = true
-    void window.browser
+    void importApi
       .detectImportSources()
       .then((detected) => {
         if (!active) return
@@ -104,7 +107,7 @@ function BrowserImportPanel({ onImported }: BrowserImportPanelProps): React.JSX.
     setProfileId('')
     setPreview(null)
     setResult(null)
-    void window.browser
+    void importApi
       .getImportProfiles(browserId)
       .then((detected) => {
         if (!active) return
@@ -122,7 +125,7 @@ function BrowserImportPanel({ onImported }: BrowserImportPanelProps): React.JSX.
     }
   }, [browserId])
 
-  useEffect(() => window.browser.onBrowserImportProgress(setProgress), [])
+  useEffect(() => importApi.onBrowserImportProgress(setProgress), [importApi])
 
   const toggleCategory = (category: BrowserImportCategory): void => {
     setCategories((current) =>
@@ -138,7 +141,7 @@ function BrowserImportPanel({ onImported }: BrowserImportPanelProps): React.JSX.
     setLoadingSources(true)
     setError('')
     try {
-      const detected = await window.browser.detectImportSources()
+      const detected = await importApi.detectImportSources()
       setSources(detected)
       if (!detected.some((source) => source.id === browserId)) {
         setBrowserId(detected[0]?.id ?? '')
@@ -156,7 +159,7 @@ function BrowserImportPanel({ onImported }: BrowserImportPanelProps): React.JSX.
     setError('')
     setResult(null)
     try {
-      setPreview(await window.browser.previewBrowserImport(selectedRequest))
+      setPreview(await importApi.previewBrowserImport(selectedRequest))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No se pudo crear la vista previa.')
     } finally {
@@ -171,7 +174,7 @@ function BrowserImportPanel({ onImported }: BrowserImportPanelProps): React.JSX.
     setResult(null)
     setProgress({ completed: 0, total: categories.length, message: 'Preparando importación…' })
     try {
-      const imported = await window.browser.importBrowserData(selectedRequest)
+      const imported = await importApi.importBrowserData(selectedRequest)
       await onImported(imported)
       setResult(imported)
       setPreview(null)

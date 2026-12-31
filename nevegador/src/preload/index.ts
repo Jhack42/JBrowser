@@ -22,6 +22,7 @@ import type {
   SavedTabGroupsBarDisplay,
   CinematicLightingRenderer,
   BrowserUpdateState,
+  BrowserAppearanceSettings,
   TabGroup,
   BrowserWorkspace,
   BrowserWorkspaceInput,
@@ -58,6 +59,8 @@ const browser: BrowserAPI = {
   getTabs: () => ipcRenderer.invoke('browser:get-tabs'),
   getAuthUser: (): Promise<ElectronAuthUser | null> =>
     ipcRenderer.invoke('browser:get-auth-user'),
+  getSuggestions: (query, limit) =>
+    ipcRenderer.invoke('browser:get-suggestions', query, limit),
   onAuthChanged: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, update: ElectronAuthUpdate): void =>
       callback(update)
@@ -122,6 +125,7 @@ const browser: BrowserAPI = {
     ipcRenderer.invoke('browser:open-tab-context-menu', tabId, point),
   closeTabContextMenu: () => ipcRenderer.invoke('browser:close-tab-context-menu'),
   setAutoplayMode: (mode: AutoplayMode) => ipcRenderer.invoke('browser:set-autoplay-mode', mode),
+  getAutoplayMode: () => ipcRenderer.invoke('browser:get-autoplay-mode'),
   getAdBlockStatus: (): Promise<AdBlockStatus> => ipcRenderer.invoke('browser:get-adblock-status'),
   setAdBlockSettings: (settings: AdBlockSettings): Promise<AdBlockSettingsResult> =>
     ipcRenderer.invoke('browser:set-adblock-settings', settings),
@@ -287,6 +291,15 @@ const browser: BrowserAPI = {
     const listener = (): void => callback()
     ipcRenderer.on('browser:settings-updated', listener)
     return () => ipcRenderer.removeListener('browser:settings-updated', listener)
+  },
+  getAppearanceSettings: () => ipcRenderer.invoke('browser:get-appearance-settings'),
+  setAppearanceSettings: (settings: BrowserAppearanceSettings) =>
+    ipcRenderer.invoke('browser:set-appearance-settings', settings),
+  onAppearanceSettingsUpdated: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, settings: BrowserAppearanceSettings) =>
+      callback(settings)
+    ipcRenderer.on('browser:appearance-settings-updated', listener)
+    return () => ipcRenderer.removeListener('browser:appearance-settings-updated', listener)
   },
   onExtensionInstallProgress: (callback) => {
     const listener = (

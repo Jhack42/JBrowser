@@ -39,6 +39,7 @@ import TabBar from './components/browser/TabBar'
 import { updateService } from './services/update-service'
 
 const BOOKMARKS_KEY = 'navegador.bookmarks'
+const APPEARANCE_MIGRATION_KEY = 'navegador.appearance.shared-migrated'
 const HISTORY_KEY = 'navegador.history'
 const IMPORTED_HISTORY_KEY = 'navegador.imported-history'
 const TOTAL_HISTORY_LIMIT = 20_000
@@ -196,11 +197,58 @@ function App(): React.JSX.Element {
 
   const updateAppearanceSettings = useCallback((settings: BrowserAppearanceSettings): void => {
     setAppearanceSettings(settings)
+    void window.browser.setAppearanceSettings(settings)
     try {
       localStorage.setItem(APPEARANCE_SETTINGS_STORAGE_KEY, JSON.stringify(settings))
     } catch (error) {
       console.error('No se pudieron guardar las preferencias de apariencia:', error)
       setErrorMessage('No se pudieron guardar las preferencias de apariencia.')
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    const unsubscribe = window.browser.onAppearanceSettingsUpdated((settings) => {
+      if (!active) return
+      setAppearanceSettings(settings)
+      try {
+        localStorage.setItem(APPEARANCE_SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+      } catch (error) {
+        console.error('No se pudo sincronizar la apariencia:', error)
+      }
+    })
+    void window.browser
+      .getAppearanceSettings()
+      .then((sharedSettings) => {
+        if (!active) return
+        try {
+          if (localStorage.getItem(APPEARANCE_MIGRATION_KEY) !== 'true') {
+            const legacySettings = readAppearanceSettings()
+            localStorage.setItem(APPEARANCE_MIGRATION_KEY, 'true')
+            if (
+              legacySettings.profile !== sharedSettings.profile ||
+              legacySettings.tabBarHeight !== sharedSettings.tabBarHeight ||
+              legacySettings.navigationBarHeight !== sharedSettings.navigationBarHeight ||
+              legacySettings.iconSize !== sharedSettings.iconSize ||
+              legacySettings.spacing !== sharedSettings.spacing ||
+              legacySettings.buttonSize !== sharedSettings.buttonSize
+            ) {
+              void window.browser.setAppearanceSettings(legacySettings)
+            }
+          }
+        } catch (error) {
+          console.error('No se pudo migrar la apariencia anterior:', error)
+        }
+        setAppearanceSettings(sharedSettings)
+      })
+      .catch((error: unknown) =>
+        setErrorMessage(
+          error instanceof Error ? error.message : 'No se pudo cargar la apariencia compartida.'
+        )
+      )
+    return () => {
+      active = false
+      unsubscribe()
     }
   }, [])
 

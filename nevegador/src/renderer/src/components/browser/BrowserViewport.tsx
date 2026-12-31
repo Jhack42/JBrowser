@@ -13,9 +13,7 @@ import type {
   BrowserAppearanceSettings,
   CinematicLightingRenderer
 } from './appearance-settings'
-import AppearanceSettingsPanel from './AppearanceSettingsPanel'
 import AboutPanel from './AboutPanel'
-import BrowserImportPanel from './BrowserImportPanel'
 import ExtensionManagerPanel from './ExtensionManagerPanel'
 
 export interface BookmarkItem {
@@ -55,52 +53,6 @@ interface BrowserViewportProps {
   onCheckForUpdates: () => void
   onInstallUpdate: () => void
 }
-
-const autoplayOptions: {
-  mode: AutoplayMode
-  title: string
-  description: string
-}[] = [
-  {
-    mode: 'allow-all',
-    title: 'Permitir toda reproducción automática',
-    description: 'Permite que los sitios inicien audio y vídeo sin una interacción previa.'
-  },
-  {
-    mode: 'allow-muted',
-    title: 'Permitir solo contenido silenciado',
-    description:
-      'Permite el autoplay silenciado; para reproducir sonido, el documento necesita activación.'
-  },
-  {
-    mode: 'require-interaction',
-    title: 'Exigir interacción',
-    description: 'Los sitios deben esperar a que interactúes antes de iniciar la reproducción.'
-  }
-]
-
-const adBlockOptions: {
-  key: keyof AdBlockSettings
-  title: string
-  description: string
-}[] = [
-  {
-    key: 'network',
-    title: 'Bloqueo de red',
-    description: 'Detiene solicitudes de anuncios y rastreadores antes de descargarlos.'
-  },
-  {
-    key: 'cosmetic',
-    title: 'Bloqueo cosmético',
-    description: 'Oculta elementos y espacios publicitarios identificados en la página.'
-  },
-  {
-    key: 'advanced',
-    title: 'Bloqueo avanzado',
-    description:
-      'Aplica reglas ampliadas y scriptlets para anuncios integrados y comportamientos complejos.'
-  }
-]
 
 const panelDetails: Record<string, { title: string; subtitle: string; icon: typeof Download }> = {
   downloads: {
@@ -144,24 +96,9 @@ function BrowserViewport({
   onClosePanel,
   bookmarks,
   downloads,
-  adBlockSettings,
-  adBlockStatus,
-  adBlockNotice,
-  adBlockApplying,
-  autoplayMode,
-  autoplayNotice,
-  appearanceSettings,
-  cinematicLightingRenderer,
-  onAutoplayModeChange,
-  onAppearanceSettingsChange,
-  onCinematicLightingRendererChange,
-  searchEngineName,
-  homeUrl,
   storeInstallRequest,
   updateState,
   updateActionError,
-  onAdBlockSettingsChange,
-  onImportComplete,
   onCheckForUpdates,
   onInstallUpdate
 }: BrowserViewportProps): React.JSX.Element {
@@ -250,111 +187,6 @@ function BrowserViewport({
             <p className="empty-panel">
               Guarda una página con la estrella de la barra de direcciones.
             </p>
-          ) : internalPage === 'settings' ? (
-            <div className="settings-page">
-              <section className="autoplay-settings-card">
-                <h2>Protección contra anuncios</h2>
-                <p className="settings-description">
-                  Activa cualquier combinación de niveles, incluso solo uno, dos o los tres.
-                </p>
-                <p
-                  className={`adblock-status adblock-status-${adBlockStatus.state}`}
-                  role={adBlockStatus.state === 'error' ? 'alert' : 'status'}
-                >
-                  {adBlockStatus.state === 'loading'
-                    ? 'Cargando listas de filtros…'
-                    : (adBlockStatus.message ?? 'Motor de filtros listo.')}
-                </p>
-                <fieldset className="autoplay-options" disabled={adBlockApplying}>
-                  <legend>Niveles de protección</legend>
-                  {adBlockOptions.map((option) => (
-                    <label
-                      className={`autoplay-option${adBlockSettings[option.key] ? ' selected' : ''}`}
-                      key={option.key}
-                    >
-                      <input
-                        checked={adBlockSettings[option.key]}
-                        name={`adblock-${option.key}`}
-                        onChange={(event) =>
-                          onAdBlockSettingsChange({
-                            ...adBlockSettings,
-                            [option.key]: event.currentTarget.checked
-                          })
-                        }
-                        type="checkbox"
-                      />
-                      <span className="autoplay-option-copy">
-                        <strong>{option.title}</strong>
-                        <small>{option.description}</small>
-                      </span>
-                    </label>
-                  ))}
-                </fieldset>
-                <p className="settings-note">
-                  Se usan listas comunitarias de anuncios y rastreadores. Al cambiar una opción, las
-                  pestañas abiertas se recargan para aplicar el cambio.
-                </p>
-                {adBlockNotice && (
-                  <p className="autoplay-settings-notice" role="status">
-                    {adBlockNotice}
-                  </p>
-                )}
-              </section>
-              <section className="autoplay-settings-card">
-                <h2>Privacidad y contenido</h2>
-                <p className="settings-description">
-                  Reproducción automática: controla si las páginas pueden iniciar contenido
-                  multimedia sin que hagas clic primero.
-                </p>
-                <fieldset className="autoplay-options">
-                  <legend>Reproducción automática</legend>
-                  {autoplayOptions.map((option) => (
-                    <label
-                      className={`autoplay-option${autoplayMode === option.mode ? ' selected' : ''}`}
-                      key={option.mode}
-                    >
-                      <input
-                        checked={autoplayMode === option.mode}
-                        name="autoplay-mode"
-                        onChange={() => onAutoplayModeChange(option.mode)}
-                        type="radio"
-                        value={option.mode}
-                      />
-                      <span className="autoplay-option-copy">
-                        <strong>{option.title}</strong>
-                        <small>{option.description}</small>
-                      </span>
-                    </label>
-                  ))}
-                </fieldset>
-                <p className="settings-note">
-                  Chromium aplica esta política. Los sitios, permisos de iframes, códecs, red y
-                  controles del usuario todavía pueden impedir una reproducción.
-                </p>
-                {autoplayNotice && (
-                  <p className="autoplay-settings-notice" role="status">
-                    {autoplayNotice}
-                  </p>
-                )}
-              </section>
-              <BrowserImportPanel onImported={onImportComplete} />
-              <AppearanceSettingsPanel
-                cinematicLightingRenderer={cinematicLightingRenderer}
-                onCinematicLightingRendererChange={onCinematicLightingRendererChange}
-                onChange={onAppearanceSettingsChange}
-                settings={appearanceSettings}
-              />
-              <div className="settings-card">
-                <div>
-                  <strong>Buscador</strong>
-                  <span>{searchEngineName}</span>
-                </div>
-                <div>
-                  <strong>Página de inicio</strong>
-                  <span>{homeUrl || 'Nueva pestaña'}</span>
-                </div>
-              </div>
-            </div>
           ) : internalPage === 'extensions' ? (
             <ExtensionManagerPanel
               currentUrl={tab?.url ?? ''}

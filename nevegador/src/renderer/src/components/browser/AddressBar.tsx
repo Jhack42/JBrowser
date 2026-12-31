@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import { Star } from 'lucide-react'
+import type { BrowserSearchSuggestion } from '../../../../preload/types'
+import useQuickSuggestions from '../../hooks/useQuickSuggestions'
 import SiteInfoPopover from './SiteInfoPopover'
+import SearchSuggestions from './SearchSuggestions'
 
 interface AddressBarProps {
   tabId: string | undefined
@@ -22,6 +25,17 @@ function AddressBar({
   const [value, setValue] = useState(url)
   const [focused, setFocused] = useState(false)
   const displayUrl = url === 'navegador://home' ? '' : url
+  const suggestions = useQuickSuggestions(
+    focused ? value : '',
+    window.browser.getSuggestions,
+    onError
+  )
+
+  const selectSuggestion = (suggestion: BrowserSearchSuggestion): void => {
+    setValue(suggestion.url)
+    setFocused(false)
+    onSubmit(suggestion.url)
+  }
 
   return (
     <form
@@ -56,6 +70,7 @@ function AddressBar({
       >
         <Star size={16} fill={bookmarked ? 'currentColor' : 'none'} />
       </button>
+      <SearchSuggestions suggestions={suggestions} onSelect={selectSuggestion} />
     </form>
   )
 }

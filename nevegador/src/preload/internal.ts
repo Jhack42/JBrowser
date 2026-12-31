@@ -10,6 +10,7 @@ import type {
   HomeDynamicWallpaperUpdate,
   HomeTabPlaybackActivity,
   BrowserSearchSettings,
+  BrowserAppearanceSettings,
   BrowserPersistentWallpaperAPI,
   ElectronAuthUpdate,
   BrowserSettingsAPI,
@@ -68,6 +69,8 @@ const browserHome: BrowserHomeAPI = {
     return () => ipcRenderer.removeListener('home:saved-tab-groups-updated', listener)
   },
   getAuthUser: () => ipcRenderer.invoke('home:auth:get-user'),
+  getSuggestions: (query, limit) =>
+    ipcRenderer.invoke('home:get-suggestions', query, limit),
   signIn: (email, password) => ipcRenderer.invoke('home:auth:sign-in', email, password),
   register: (username, email, password, terms) =>
     ipcRenderer.invoke('home:auth:register', username, email, password, terms),
@@ -181,7 +184,43 @@ const browserSettings: BrowserSettingsAPI = {
     ): void => callback(renderer)
     ipcRenderer.on('browser:cinematic-lighting-renderer-updated', listener)
     return () => ipcRenderer.removeListener('browser:cinematic-lighting-renderer-updated', listener)
-  }
+  },
+  copyText: (text) => ipcRenderer.invoke('browser:copy-text', text),
+  getAdBlockStatus: () => ipcRenderer.invoke('browser:get-adblock-status'),
+  getAdBlockSettings: () => ipcRenderer.invoke('browser:get-adblock-settings'),
+  setAdBlockSettings: (settings) => ipcRenderer.invoke('browser:set-adblock-settings', settings),
+  onAdBlockStatusUpdated: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, status) => callback(status)
+    ipcRenderer.on('browser:adblock-status-updated', listener)
+    return () => ipcRenderer.removeListener('browser:adblock-status-updated', listener)
+  },
+  getAutoplayMode: () => ipcRenderer.invoke('browser:get-autoplay-mode'),
+  setAutoplayMode: (mode) => ipcRenderer.invoke('browser:set-autoplay-mode', mode),
+  onAutoplayModeUpdated: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, result) => callback(result)
+    ipcRenderer.on('browser:autoplay-mode-updated', listener)
+    return () => ipcRenderer.removeListener('browser:autoplay-mode-updated', listener)
+  },
+  detectImportSources: () => ipcRenderer.invoke('browser-import:detect-sources'),
+  getImportProfiles: (browserId) => ipcRenderer.invoke('browser-import:get-profiles', browserId),
+  previewBrowserImport: (request) => ipcRenderer.invoke('browser-import:preview', request),
+  importBrowserData: (request) => ipcRenderer.invoke('browser-import:import', request),
+  onBrowserImportProgress: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress) => callback(progress)
+    ipcRenderer.on('browser-import:progress', listener)
+    return () => ipcRenderer.removeListener('browser-import:progress', listener)
+  },
+  getAppearanceSettings: () => ipcRenderer.invoke('browser:get-appearance-settings'),
+  setAppearanceSettings: (settings: BrowserAppearanceSettings) =>
+    ipcRenderer.invoke('browser:set-appearance-settings', settings),
+  onAppearanceSettingsUpdated: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, settings: BrowserAppearanceSettings) =>
+      callback(settings)
+    ipcRenderer.on('browser:appearance-settings-updated', listener)
+    return () => ipcRenderer.removeListener('browser:appearance-settings-updated', listener)
+  },
+  getSearchSettings: () => ipcRenderer.invoke('browser:get-search-settings'),
+  getHomeUrl: () => ipcRenderer.invoke('browser:get-home-url')
 }
 
 const browserPersistentWallpaper: BrowserPersistentWallpaperAPI = {

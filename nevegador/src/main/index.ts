@@ -48,6 +48,8 @@ import type {
   BrowserWorkspaceSnapshot,
   BrowserSearchEngine,
   BrowserSearchSettings,
+  BrowserAppearanceSettings,
+  BrowserSearchSuggestion,
   BrowserSourceId,
   BrowserTab,
   BrowserUpdateState,
@@ -203,6 +205,15 @@ let currentSearchEngines: BrowserSearchEngine[] = getSearchSettings(
 ).searchEngines
 let currentDefaultSearchEngineId: string | null = DEFAULT_SEARCH_ENGINE_ID
 let currentHomeUrl = ''
+const defaultAppearanceSettings: BrowserAppearanceSettings = {
+  profile: 'normal',
+  tabBarHeight: 36,
+  navigationBarHeight: 42,
+  iconSize: 16,
+  spacing: 8,
+  buttonSize: 32
+}
+let currentAppearanceSettings: BrowserAppearanceSettings = { ...defaultAppearanceSettings }
 const defaultAdBlockSettings: AdBlockSettings = { network: true, cosmetic: true, advanced: true }
 let currentAdBlockSettings: AdBlockSettings = { ...defaultAdBlockSettings }
 let extensionManager: ExtensionManager | undefined
@@ -357,6 +368,7 @@ interface PersistedBrowserState {
   homeUrl: string
   savedTabGroupsBarDisplay?: SavedTabGroupsBarDisplay
   cinematicLightingRenderer?: CinematicLightingRenderer
+  appearanceSettings?: BrowserAppearanceSettings
   windows: PersistedWindowState[]
 }
 
@@ -382,6 +394,28 @@ function getOrganization(session: WindowSession): BrowserOrganization {
 
 function isAutoplayMode(value: unknown): value is AutoplayMode {
   return value === 'allow-all' || value === 'allow-muted' || value === 'require-interaction'
+}
+
+function isAppearanceSettings(value: unknown): value is BrowserAppearanceSettings {
+  if (!value || typeof value !== 'object') return false
+  const candidate = value as Record<string, unknown>
+  const limits: Record<string, [number, number]> = {
+    tabBarHeight: [30, 48],
+    navigationBarHeight: [36, 56],
+    iconSize: [12, 22],
+    spacing: [0, 16],
+    buttonSize: [24, 40]
+  }
+  return (
+    ['compact', 'normal', 'comfortable', 'custom'].includes(String(candidate.profile)) &&
+    Object.entries(limits).every(
+      ([key, [min, max]]) =>
+        typeof candidate[key] === 'number' &&
+        Number.isInteger(candidate[key]) &&
+        (candidate[key] as number) >= min &&
+        (candidate[key] as number) <= max
+    )
+  )
 }
 
 const sitePermissionNames: SitePermission[] = [
@@ -629,6 +663,7 @@ function persistBrowserState(session?: WindowSession): void {
       homeUrl: organization?.homeUrl ?? currentHomeUrl,
       savedTabGroupsBarDisplay: currentSavedTabGroupsBarDisplay,
       cinematicLightingRenderer: currentCinematicLightingRenderer,
+      appearanceSettings: currentAppearanceSettings,
       windows
     }
     writeFileSync(temporaryPath, JSON.stringify(state))
@@ -1165,6 +1200,12 @@ function getSession(senderId: number): WindowSession {
   if (!session || session.window.isDestroyed())
     throw new Error('La ventana del navegador ya no está disponible.')
   return session
+}
+
+function withMainStack(cause: unknown): Error {
+  const message = cause instanceof Error ? cause.message : String(cause)
+  const stack = cause instanceof Error ? cause.stack : undefined
+  return new Error(`${message}\n\n[ORIGEN PRINCIPAL]\n${stack ?? '(sin stack)'}`)
 }
 
 function getExtensionManager(): ExtensionManager {
@@ -3253,6 +3294,18 @@ function applyImportedPreferences(result: BrowserImportResult): void {
   }
 }
 
+function applyImportedBookmarks(result: BrowserImportResult): void {
+  if (result.bookmarks.length === 0) return
+  for (const browserSession of sessions.values()) {
+    const map = new Map(browserSession.homeBookmarks.map((bookmark) => [bookmark.url, bookmark]))
+    for (const bookmark of result.bookmarks) {
+      if (!map.has(bookmark.url)) map.set(bookmark.url, bookmark)
+    }
+    browserSession.homeBookmarks = [...map.values()]
+    broadcastHomeBookmarks(browserSession)
+  }
+}
+
 function recreateTabView(session: WindowSession, tab: TabRecord): void {
   const oldView = tab.view
   if (!oldView) return
@@ -3542,6 +3595,20 @@ ipcMain.handle('browser:get-auth-user', (event): ElectronAuthUser | null => {
   if (!electronAuthService) throw new Error('El servicio de autenticación no está disponible.')
   return electronAuthService.getUser()
 })
+
+ipcMain.handle(
+  'browser:get-suggestions',
+  async (event, query: unknown, limit: unknown): Promise<BrowserSearchSuggestion[]> => {
+    getSession(event.sender.id)
+    if (!electronAuthService) throw new Error('El servicio de autenticación no está disponible.')
+    if (typeof query !== 'string' || query.length > 120) {
+      throw new Error('La búsqueda rápida no es válida.')
+    }
+    const normalizedLimit =
+      typeof limit === 'number' && Number.isInteger(limit) ? Math.max(1, Math.min(limit, 20)) : 8
+    return electronAuthService.getSearchSuggestions(query.trim(), normalizedLimit)
+  }
+)
 
 ipcMain.handle('browser:get-workspaces', async (event): Promise<BrowserWorkspace[]> => {
   getSession(event.sender.id)
@@ -4242,6 +4309,8 @@ ipcMain.handle('browser-import:import', async (event, request: BrowserImportRequ
     result.autofill = []
   }
   applyImportedPreferences(result)
+  applyImportedBookmarks(result)
+  if (result.history.length) getBrowserHistoryStore().importVisits(result.history)
   return result
 })
 
@@ -4834,7 +4903,7 @@ ipcMain.handle('browser:resize-workspace-menu', (event, height: unknown) => {
 })
 
 ipcMain.handle('browser:copy-text', (event, text: unknown) => {
-  getSession(event.sender.id)
+  getSettingsOwner(event.sender)
   if (typeof text !== 'string' || text.length > 50000) {
     throw new Error('El texto para copiar no es válido.')
   }
@@ -4864,7 +4933,7 @@ ipcMain.handle('browser:close-tab-context-menu', (event) => {
 })
 
 ipcMain.handle('browser:set-autoplay-mode', (event, mode: AutoplayMode) => {
-  getSession(event.sender.id)
+  getSettingsOwner(event.sender)
   const result = applyAutoplayMode(mode)
   for (const browserSession of sessions.values()) {
     if (!browserSession.window.isDestroyed()) {
@@ -4874,54 +4943,119 @@ ipcMain.handle('browser:set-autoplay-mode', (event, mode: AutoplayMode) => {
   return result
 })
 
+ipcMain.handle('browser:get-autoplay-mode', (event): AutoplayMode => {
+  getSettingsOwner(event.sender)
+  return currentAutoplayMode
+})
+
 ipcMain.handle('browser:get-adblock-status', (event): AdBlockStatus => {
-  getSession(event.sender.id)
-  return adBlockerManager?.getStatus() ?? { state: 'loading' }
+  try {
+    getSettingsOwner(event.sender)
+    return adBlockerManager?.getStatus() ?? { state: 'loading' }
+  } catch (cause) {
+    throw withMainStack(cause)
+  }
+})
+
+ipcMain.handle('browser:get-adblock-settings', (event): AdBlockSettings => {
+  try {
+    getSettingsOwner(event.sender)
+    return { ...currentAdBlockSettings }
+  } catch (cause) {
+    throw withMainStack(cause)
+  }
 })
 
 ipcMain.handle(
   'browser:set-adblock-settings',
   (event, settings: AdBlockSettings): { settings: AdBlockSettings; reloadedTabCount: number } => {
-    getSession(event.sender.id)
-    if (!isAdBlockSettings(settings)) {
-      throw new Error('La configuración de protección contra anuncios no es válida.')
-    }
+    try {
+      getSettingsOwner(event.sender)
+      if (!isAdBlockSettings(settings)) {
+        throw new Error('La configuración de protección contra anuncios no es válida.')
+      }
 
-    const changed =
-      currentAdBlockSettings.network !== settings.network ||
-      currentAdBlockSettings.cosmetic !== settings.cosmetic ||
-      currentAdBlockSettings.advanced !== settings.advanced
-    currentAdBlockSettings = { ...settings }
-    adBlockerManager?.setSettings(currentAdBlockSettings)
+      const changed =
+        currentAdBlockSettings.network !== settings.network ||
+        currentAdBlockSettings.cosmetic !== settings.cosmetic ||
+        currentAdBlockSettings.advanced !== settings.advanced
+      currentAdBlockSettings = { ...settings }
+      adBlockerManager?.setSettings(currentAdBlockSettings)
 
-    let reloadedTabCount = 0
-    if (changed) {
-      for (const browserSession of sessions.values()) {
-        for (const tab of browserSession.tabs.values()) {
-          if (
-            tab.view &&
-            !tab.view.webContents.isDestroyed() &&
-            isHttpUrl(tab.view.webContents.getURL())
-          ) {
-            markManualPageReload(tab)
-            tab.view.webContents.reload()
-            reloadedTabCount += 1
+      let reloadedTabCount = 0
+      if (changed) {
+        for (const browserSession of sessions.values()) {
+          for (const tab of browserSession.tabs.values()) {
+            if (
+              tab.view &&
+              !tab.view.webContents.isDestroyed() &&
+              isHttpUrl(tab.view.webContents.getURL())
+            ) {
+              markManualPageReload(tab)
+              tab.view.webContents.reload()
+              reloadedTabCount += 1
+            }
+          }
+          persistSession(browserSession)
+          if (!browserSession.window.isDestroyed()) {
+            browserSession.window.webContents.send('browser:settings-updated')
           }
         }
-        persistSession(browserSession)
-        if (!browserSession.window.isDestroyed()) {
-          browserSession.window.webContents.send('browser:settings-updated')
-        }
       }
-    }
 
-    return { settings: currentAdBlockSettings, reloadedTabCount }
+      return { settings: currentAdBlockSettings, reloadedTabCount }
+    } catch (cause) {
+      throw withMainStack(cause)
+    }
   }
 )
 
 ipcMain.handle('browser:navigate', (event, tabId: string, input: string) => {
   return navigate(getSession(event.sender.id), tabId, input)
 })
+
+ipcMain.handle('browser:get-search-settings', (event): BrowserSearchSettings => {
+  const session = getSettingsOwner(event.sender)
+  return getSearchSettings(session.searchEngines, session.defaultSearchEngineId)
+})
+
+ipcMain.handle('browser:get-home-url', (event): string => getSettingsOwner(event.sender).homeUrl)
+
+ipcMain.handle('browser:get-appearance-settings', (event): BrowserAppearanceSettings => {
+  getSettingsOwner(event.sender)
+  return { ...currentAppearanceSettings }
+})
+
+ipcMain.handle(
+  'browser:set-appearance-settings',
+  (event, settings: BrowserAppearanceSettings): BrowserAppearanceSettings => {
+    getSettingsOwner(event.sender)
+    if (!isAppearanceSettings(settings)) {
+      throw new Error('Las preferencias de apariencia no son válidas.')
+    }
+    currentAppearanceSettings = { ...settings }
+    persistBrowserState()
+    for (const browserSession of sessions.values()) {
+      if (!browserSession.window.isDestroyed()) {
+        browserSession.window.webContents.send(
+          'browser:appearance-settings-updated',
+          currentAppearanceSettings
+        )
+      }
+      for (const tab of browserSession.tabs.values()) {
+        const contents = tab.view?.webContents
+        if (
+          contents &&
+          !contents.isDestroyed() &&
+          isSettingsUrl(contents.getURL())
+        ) {
+          contents.send('browser:appearance-settings-updated', currentAppearanceSettings)
+        }
+      }
+    }
+    return { ...currentAppearanceSettings }
+  }
+)
 
 function registerYouTubeReferrer(): void {
   session.defaultSession.webRequest.onBeforeSendHeaders(
@@ -5201,6 +5335,20 @@ ipcMain.handle('home:auth:get-user', (event): ElectronAuthUser | null => {
   if (!electronAuthService) throw new Error('El servicio de autenticación no está disponible.')
   return electronAuthService.getUser()
 })
+
+ipcMain.handle(
+  'home:get-suggestions',
+  async (event, query: unknown, limit: unknown): Promise<BrowserSearchSuggestion[]> => {
+    getHomeOwner(event.sender)
+    if (!electronAuthService) throw new Error('El servicio de autenticación no está disponible.')
+    if (typeof query !== 'string' || query.length > 120) {
+      throw new Error('La búsqueda rápida no es válida.')
+    }
+    const normalizedLimit =
+      typeof limit === 'number' && Number.isInteger(limit) ? Math.max(1, Math.min(limit, 20)) : 8
+    return electronAuthService.getSearchSuggestions(query.trim(), normalizedLimit)
+  }
+)
 
 ipcMain.handle(
   'home:auth:sign-in',
@@ -5893,6 +6041,10 @@ app.whenReady().then(async () => {
   currentSavedTabGroupsBarDisplay = restoredState?.savedTabGroupsBarDisplay ?? 'home'
   currentCinematicLightingRenderer =
     restoredState?.cinematicLightingRenderer ?? 'css'
+  currentAppearanceSettings =
+    restoredState?.appearanceSettings && isAppearanceSettings(restoredState.appearanceSettings)
+      ? { ...restoredState.appearanceSettings }
+      : { ...defaultAppearanceSettings }
   currentSearchEngines = restoredState?.searchEngines ?? []
   currentDefaultSearchEngineId = restoredState?.defaultSearchEngineId ?? null
   currentHomeUrl = restoredState?.homeUrl ?? ''
@@ -5928,6 +6080,16 @@ app.whenReady().then(async () => {
       if (!browserSession.window.isDestroyed()) {
         browserSession.window.webContents.send('browser:adblock-status-updated', status)
       }
+      for (const tab of browserSession.tabs.values()) {
+        const contents = tab.view?.webContents
+        if (
+          contents &&
+          !contents.isDestroyed() &&
+          isSettingsUrl(contents.getURL())
+        ) {
+          contents.send('browser:adblock-status-updated', status)
+        }
+      }
     }
   })
   app.on('activate', () => {
@@ -5938,6 +6100,10 @@ app.whenReady().then(async () => {
         state?.savedTabGroupsBarDisplay ?? currentSavedTabGroupsBarDisplay
       currentCinematicLightingRenderer =
         state?.cinematicLightingRenderer ?? currentCinematicLightingRenderer
+      currentAppearanceSettings =
+        state?.appearanceSettings && isAppearanceSettings(state.appearanceSettings)
+          ? { ...state.appearanceSettings }
+          : currentAppearanceSettings
       currentSearchEngines = state?.searchEngines ?? currentSearchEngines
       currentDefaultSearchEngineId = state?.defaultSearchEngineId ?? currentDefaultSearchEngineId
       currentHomeUrl = state?.homeUrl ?? currentHomeUrl

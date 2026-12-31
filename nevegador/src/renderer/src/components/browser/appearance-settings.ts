@@ -1,16 +1,11 @@
 import type { CSSProperties } from 'react'
+import type {
+  BrowserAppearanceSettings,
+  BrowserChromeProfile
+} from '../../../../preload/types'
 
-export type BrowserChromeProfile = 'compact' | 'normal' | 'comfortable' | 'custom'
+export type { BrowserAppearanceSettings, BrowserChromeProfile }
 export type { CinematicLightingRenderer } from '../../../../preload/types'
-
-export interface BrowserAppearanceSettings {
-  profile: BrowserChromeProfile
-  tabBarHeight: number
-  navigationBarHeight: number
-  iconSize: number
-  spacing: number
-  buttonSize: number
-}
 
 export const APPEARANCE_SETTINGS_STORAGE_KEY = 'navegador.appearance'
 

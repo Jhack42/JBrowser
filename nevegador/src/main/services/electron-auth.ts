@@ -10,6 +10,7 @@ import type {
   BrowserWorkspace,
   BrowserWorkspaceInput,
   BrowserWorkspaceSnapshot,
+  BrowserSearchSuggestion,
   SavedTabGroup,
   SavedTabGroupTab,
   TabGroupColor
@@ -635,6 +636,29 @@ export class ElectronAuthService {
               name: device.name,
               lastSeenAt: device.lastSeenAt,
               platform: isBrowserDevicePlatform(device.platform) ? device.platform : 'unknown'
+            }
+
+          ]
+        : []
+    )
+  }
+
+  async getSearchSuggestions(query: string, limit: number): Promise<BrowserSearchSuggestion[]> {
+    const response = await this.authenticatedRequest(
+      `/api/app/suggestions?q=${encodeURIComponent(query)}&limit=${limit}`,
+      { method: 'GET' }
+    )
+    if (!response || !Array.isArray(response.suggestions)) return []
+    return response.suggestions.flatMap((suggestion) =>
+      isRecord(suggestion) &&
+      typeof suggestion.url === 'string' &&
+      typeof suggestion.title === 'string' &&
+      typeof suggestion.visitedAt === 'string'
+        ? [
+            {
+              url: suggestion.url,
+              title: suggestion.title,
+              visitedAt: suggestion.visitedAt
             }
           ]
         : []

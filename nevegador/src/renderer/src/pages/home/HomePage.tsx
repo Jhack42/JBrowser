@@ -312,6 +312,7 @@ function HomePage(): React.JSX.Element {
           Un espacio para explorar.
         </p>
         <HomeSearch
+          onError={setError}
           onSearch={open}
           onSelectEngine={selectSearchEngine}
           savingEngineId={savingEngineId}

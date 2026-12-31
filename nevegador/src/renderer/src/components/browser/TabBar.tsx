@@ -419,7 +419,7 @@ function TabBar({
         </div>
         <button
           aria-label="Nueva pestaña"
-          className="icon-button ml-2 mb-0.5 grid h-8 w-8 flex-none place-items-center rounded-lg text-[#9aa0a6] hover:bg-[#35363a] hover:text-[#f1f3f4] [-webkit-app-region:no-drag]"
+          className="new-tab-button icon-button ml-2 mb-0.5 grid h-8 w-8 flex-none place-items-center rounded-lg text-[#9aa0a6] hover:bg-[#35363a] hover:text-[#f1f3f4] [-webkit-app-region:no-drag]"
           onClick={() => void onNewTab()}
           onContextMenu={(event) => showContextMenu('new-tab', event)}
           type="button"

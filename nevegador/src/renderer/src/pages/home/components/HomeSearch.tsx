@@ -1,6 +1,8 @@
 import { ArrowUpRight, Check, ChevronDown, Globe2, Search } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { BrowserSearchEngine } from '../../../../../preload/types'
+import type { BrowserSearchEngine, BrowserSearchSuggestion } from '../../../../../preload/types'
+import useQuickSuggestions from '../../../hooks/useQuickSuggestions'
+import SearchSuggestions from '../../../components/browser/SearchSuggestions'
 
 interface HomeSearchProps {
   onSearch: (input: string) => void
@@ -8,6 +10,7 @@ interface HomeSearchProps {
   selectedEngineId: string
   savingEngineId: string | null
   onSelectEngine: (engineId: string) => void
+  onError: (message: string) => void
 }
 
 const engineMonograms: Record<string, string> = {
@@ -38,10 +41,13 @@ function HomeSearch({
   searchEngines,
   selectedEngineId,
   savingEngineId,
-  onSelectEngine
+  onSelectEngine,
+  onError
 }: HomeSearchProps): React.JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [query, setQuery] = useState('')
   const rootRef = useRef<HTMLFormElement>(null)
+  const suggestions = useQuickSuggestions(query, window.browserHome.getSuggestions, onError)
   const selectedEngine =
     searchEngines.find((engine) => engine.id === selectedEngineId) ?? searchEngines[0]
 
@@ -65,12 +71,11 @@ function HomeSearch({
 
   return (
     <form
-      className="flex h-[58px] w-full max-w-[640px] items-center gap-3.5 rounded-[18px] border border-[#ebefff]/20 bg-[#111622]/55 px-[13px] pl-5 text-[#e1e8f7]/75 shadow-[0_18px_48px_rgba(0,0,0,0.16),inset_0_1px_rgba(255,255,255,0.045)] backdrop-blur-[22px] transition focus-within:border-[#b6cbff]/55 focus-within:bg-[#121827]/70 focus-within:shadow-[0_18px_48px_rgba(0,0,0,0.24),0_0_0_3px_rgba(154,180,255,0.1)]"
+      className="relative flex h-[58px] w-full max-w-[640px] items-center gap-3.5 rounded-[18px] border border-[#ebefff]/20 bg-[#111622]/55 px-[13px] pl-5 text-[#e1e8f7]/75 shadow-[0_18px_48px_rgba(0,0,0,0.16),inset_0_1px_rgba(255,255,255,0.045)] backdrop-blur-[22px] transition focus-within:border-[#b6cbff]/55 focus-within:bg-[#121827]/70 focus-within:shadow-[0_18px_48px_rgba(0,0,0,0.24),0_0_0_3px_rgba(154,180,255,0.1)]"
       ref={rootRef}
       onSubmit={(event) => {
         event.preventDefault()
-        const input = new FormData(event.currentTarget).get('search')
-        if (typeof input === 'string') onSearch(input)
+        if (query.trim()) onSearch(query)
       }}
     >
       <Search size={19} />
@@ -122,7 +127,9 @@ function HomeSearch({
         className="min-w-0 flex-1 border-0 bg-transparent text-[14px] text-[#f5f7fc] outline-0 placeholder:text-[#dce2ef]/65 disabled:cursor-wait"
         disabled={savingEngineId !== null}
         name="search"
+        onChange={(event) => setQuery(event.currentTarget.value)}
         placeholder="Busca en la web o escribe una dirección"
+        value={query}
       />
       <button
         aria-label="Buscar"
@@ -132,6 +139,13 @@ function HomeSearch({
       >
         <ArrowUpRight size={17} />
       </button>
+      <SearchSuggestions
+        suggestions={suggestions}
+        onSelect={(suggestion: BrowserSearchSuggestion) => {
+          setQuery(suggestion.url)
+          onSearch(suggestion.url)
+        }}
+      />
     </form>
   )
 }

@@ -112,6 +112,17 @@ export interface AdBlockSettingsResult {
 
 export type AutoplayMode = 'allow-all' | 'allow-muted' | 'require-interaction'
 
+export type BrowserChromeProfile = 'compact' | 'normal' | 'comfortable' | 'custom'
+
+export interface BrowserAppearanceSettings {
+  profile: BrowserChromeProfile
+  tabBarHeight: number
+  navigationBarHeight: number
+  iconSize: number
+  spacing: number
+  buttonSize: number
+}
+
 export interface AutoplayModeResult {
   autoplayMode: AutoplayMode
   recreatedTabCount: number
@@ -331,6 +342,7 @@ export interface CinematicLightingSettingsAPI {
 
 export interface BrowserHomeAPI extends SavedTabGroupsBarSettingsAPI {
   navigate: (input: string) => Promise<void>
+  getSuggestions: (query: string, limit?: number) => Promise<BrowserSearchSuggestion[]>
   getSavedTabGroups: () => Promise<SavedTabGroup[]>
   openSavedTabGroup: (groupId: string) => Promise<void>
   deleteSavedTabGroup: (groupId: string) => Promise<void>
@@ -688,6 +700,7 @@ export type HistoryAction = 'back' | 'forward' | 'reload' | 'stop'
 export interface BrowserAPI extends SavedTabGroupsBarSettingsAPI, CinematicLightingSettingsAPI {
   getTabs: () => Promise<BrowserOrganization>
   getAuthUser: () => Promise<ElectronAuthUser | null>
+  getSuggestions: (query: string, limit?: number) => Promise<BrowserSearchSuggestion[]>
   onAuthChanged: (callback: (update: ElectronAuthUpdate) => void) => () => void
   getWorkspaces: () => Promise<BrowserWorkspace[]>
   createWorkspace: (workspace: BrowserWorkspaceInput) => Promise<BrowserWorkspace>
@@ -751,6 +764,7 @@ export interface BrowserAPI extends SavedTabGroupsBarSettingsAPI, CinematicLight
   openTabContextMenu: (tabId: string, point: { x: number; y: number }) => Promise<void>
   closeTabContextMenu: () => Promise<void>
   setAutoplayMode: (mode: AutoplayMode) => Promise<AutoplayModeResult>
+  getAutoplayMode: () => Promise<AutoplayMode>
   getAdBlockStatus: () => Promise<AdBlockStatus>
   setAdBlockSettings: (settings: AdBlockSettings) => Promise<AdBlockSettingsResult>
   onAdBlockStatusUpdated: (callback: (status: AdBlockStatus) => void) => () => void
@@ -815,6 +829,9 @@ export interface BrowserAPI extends SavedTabGroupsBarSettingsAPI, CinematicLight
   onAutoplayModeUpdated: (callback: (result: AutoplayModeResult) => void) => () => void
   onBrowserImportProgress: (callback: (progress: BrowserImportProgress) => void) => () => void
   onBrowserSettingsUpdated: (callback: () => void) => () => void
+  getAppearanceSettings: () => Promise<BrowserAppearanceSettings>
+  setAppearanceSettings: (settings: BrowserAppearanceSettings) => Promise<BrowserAppearanceSettings>
+  onAppearanceSettingsUpdated: (callback: (settings: BrowserAppearanceSettings) => void) => () => void
   onExtensionInstallProgress: (callback: (progress: ExtensionInstallProgress) => void) => () => void
   onExtensionsUpdated: (callback: (state: BrowserExtensionState) => void) => () => void
   onOpenExtensionManager: (callback: () => void) => () => void
@@ -825,6 +842,33 @@ export interface BrowserAPI extends SavedTabGroupsBarSettingsAPI, CinematicLight
   onPlayerFullscreenChanged: (callback: (fullscreen: boolean) => void) => () => void
 }
 
-export interface BrowserSettingsAPI extends SavedTabGroupsBarSettingsAPI, CinematicLightingSettingsAPI {}
+export interface BrowserSearchSuggestion {
+  url: string
+  title: string
+  visitedAt: string
+}
+
+export interface BrowserSettingsAPI
+  extends SavedTabGroupsBarSettingsAPI,
+    CinematicLightingSettingsAPI {
+  copyText: (text: string) => Promise<void>
+  getAdBlockStatus: () => Promise<AdBlockStatus>
+  getAdBlockSettings: () => Promise<AdBlockSettings>
+  setAdBlockSettings: (settings: AdBlockSettings) => Promise<AdBlockSettingsResult>
+  onAdBlockStatusUpdated: (callback: (status: AdBlockStatus) => void) => () => void
+  getAutoplayMode: () => Promise<AutoplayMode>
+  setAutoplayMode: (mode: AutoplayMode) => Promise<AutoplayModeResult>
+  onAutoplayModeUpdated: (callback: (result: AutoplayModeResult) => void) => () => void
+  detectImportSources: () => Promise<BrowserSource[]>
+  getImportProfiles: (browserId: BrowserSourceId) => Promise<BrowserProfile[]>
+  previewBrowserImport: (request: BrowserImportRequest) => Promise<BrowserImportPreview>
+  importBrowserData: (request: BrowserImportRequest) => Promise<BrowserImportResult>
+  onBrowserImportProgress: (callback: (progress: BrowserImportProgress) => void) => () => void
+  getAppearanceSettings: () => Promise<BrowserAppearanceSettings>
+  setAppearanceSettings: (settings: BrowserAppearanceSettings) => Promise<BrowserAppearanceSettings>
+  onAppearanceSettingsUpdated: (callback: (settings: BrowserAppearanceSettings) => void) => () => void
+  getSearchSettings: () => Promise<BrowserSearchSettings>
+  getHomeUrl: () => Promise<string>
+}
 
 export type { ElectronAPI }
